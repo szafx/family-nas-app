@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { RefreshControl, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { RefreshControl, StyleSheet, useWindowDimensions, View , Platform} from 'react-native';
 
 import { ApiError } from '@/api/client';
 import { createFolder, getListing, search, searchResultToItem } from '@/api/resources';
@@ -739,11 +739,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   list: {
-    paddingBottom: 96,
+    paddingBottom: Platform.OS === 'ios' ? 170 : 96,
   },
   grid: {
     paddingHorizontal: Spacing.two,
-    paddingBottom: 96,
+    paddingBottom: Platform.OS === 'ios' ? 170 : 96,
   },
   message: {
     padding: Spacing.three,

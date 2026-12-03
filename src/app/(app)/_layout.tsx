@@ -29,11 +29,11 @@ export default function AppTabs() {
       labelStyle={{ selected: { color: theme.primary } }}>
       <NativeTabs.Trigger name="files">
         <NativeTabs.Trigger.Label>{t('general.files')}</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon md="folder" />
+        <NativeTabs.Trigger.Icon sf="folder" md="folder" />
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="transfers">
         <NativeTabs.Trigger.Label>{t('mobile.transfers')}</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon md="swap_vert" />
+        <NativeTabs.Trigger.Icon sf="arrow.up.arrow.down" md="swap_vert" />
         {/* `hidden` is ignored once the badge has a value, so leave it out entirely at zero. */}
         {running > 0 ? (
           <NativeTabs.Trigger.Badge>{String(running)}</NativeTabs.Trigger.Badge>
@@ -41,11 +41,11 @@ export default function AppTabs() {
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="shares">
         <NativeTabs.Trigger.Label>{t('mobile.shares')}</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon md="share" />
+        <NativeTabs.Trigger.Icon sf="square.and.arrow.up" md="share" />
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="settings">
         <NativeTabs.Trigger.Label>{t('general.settings')}</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon md="settings" />
+        <NativeTabs.Trigger.Icon sf="gearshape" md="settings" />
       </NativeTabs.Trigger>
     </NativeTabs>
   );
