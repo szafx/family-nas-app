@@ -82,13 +82,18 @@ export function UpdateGate() {
   const start = async () => {
     if (!info) return;
     if (Platform.OS === 'ios') {
-      // iOS 无法应用内安装：打开 IPA 下载页，交给 TrollStore/Sideloadly 安装
+      // iOS 不能静默安装：优先用 TrollStore 的 URL scheme 一键安装 IPA（Gitee 发行版附件），
+      // 没装 TrollStore 时回退到浏览器下载。
       const url = iosDownloadUrl(info);
       setInfo(null);
       try {
-        await Linking.openURL(url);
+        await Linking.openURL(`apple-magnifier://install?url=${encodeURIComponent(url)}`);
       } catch {
-        setError('打不开下载链接');
+        try {
+          await Linking.openURL(url);
+        } catch {
+          setError('打不开下载链接');
+        }
       }
       return;
     }

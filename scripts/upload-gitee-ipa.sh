@@ -9,8 +9,11 @@ echo "版本: $VERSION"
 RID=$(curl -s "https://gitee.com/api/v5/repos/$REPO/releases/tags/v$VERSION?access_token=$GITEE_TOKEN" \
   | python3 -c "import json,sys;print(json.load(sys.stdin).get('id',''))")
 if [ -z "$RID" ]; then
-  echo "Gitee 上没有 v$VERSION 发行版，跳过 IPA 上传"
-  exit 0
+  echo "Gitee 上没有 v$VERSION 发行版，自动创建"
+  curl -s -X POST "https://gitee.com/api/v5/repos/$REPO/releases"     -d "access_token=$GITEE_TOKEN" -d "tag_name=v$VERSION" -d "name=v$VERSION"     -d "target_commitish=master" -d "body=自动发布 v$VERSION" -o gitee_rel.json -w "创建 HTTP %{http_code}
+"
+  RID=$(python3 -c "import json;print(json.load(open('gitee_rel.json')).get('id',''))")
+  if [ -z "$RID" ]; then echo "发行版创建失败"; exit 1; fi
 fi
 echo "release id: $RID"
 

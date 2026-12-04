@@ -26,8 +26,8 @@ export function currentVersionCode(): number {
 export function iosDownloadUrl(info: UpdateInfo): string {
   const withIpa = info as UpdateInfo & { ipa?: string };
   if (withIpa.ipa) return withIpa.ipa;
-  // Gitee 的大附件上传受限：iOS 更新统一指向 GitHub Actions 的 latest-ipa 直链
-  return 'https://github.com/szafx/family-nas-app/releases/download/latest-ipa/family-nas-ios.ipa';
+  // 与安卓同一份清单：Gitee 同版本发行版里同时挂着 APK 和同名 IPA（CI 自动上传）
+  return info.url.replace(/\.apk(\?|$)/, '.ipa$1');
 }
 
 export function currentVersionName(): string {
