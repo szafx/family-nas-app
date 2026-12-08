@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { RefreshControl, StyleSheet, useWindowDimensions, View , Platform} from 'react-native';
+import { RefreshControl, StyleSheet, useWindowDimensions, View } from 'react-native';
 
 import { ApiError } from '@/api/client';
 import { createFolder, getListing, search, searchResultToItem } from '@/api/resources';
@@ -30,6 +30,7 @@ import { useDebounced } from '@/hooks/use-debounced';
 import { useFileActions, useInvalidateListing } from '@/hooks/use-file-actions';
 import { useOpenFile } from '@/hooks/use-open-file';
 import { useSources } from '@/hooks/use-sources';
+import { useTabBarPadding } from '@/hooks/use-tab-bar-padding';
 import { useShares } from '@/hooks/use-shares';
 import { useTheme } from '@/hooks/use-theme';
 import { ask } from '@/lib/dialog';
@@ -435,6 +436,7 @@ export default function FolderScreen() {
   const columns = Math.max(3, Math.floor(width / 128));
   const tileSize = Math.floor((width - Spacing.two * 2) / columns);
   const isGrid = prefs.viewMode === 'grid';
+  const tabPadBottom = useTabBarPadding();
 
   const header = (
     <Stack.Screen
@@ -570,7 +572,7 @@ export default function FolderScreen() {
       : null;
 
   return (
-    <ThemedView style={styles.flex}>
+    <ThemedView style={[styles.flex, { paddingBottom: tabPadBottom }]}>
       {header}
       <Breadcrumbs source={source} path={dir} onNavigate={goTo} />
       {lowFree !== null && perms.create ? (
@@ -743,11 +745,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   list: {
-    paddingBottom: Platform.OS === 'ios' ? 170 : 96,
+    paddingBottom: 96,
   },
   grid: {
     paddingHorizontal: Spacing.two,
-    paddingBottom: Platform.OS === 'ios' ? 170 : 96,
+    paddingBottom: 96,
   },
   message: {
     padding: Spacing.three,

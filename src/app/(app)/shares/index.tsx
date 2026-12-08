@@ -77,7 +77,7 @@ export default function SharesScreen() {
   }
 
   return (
-    <ThemedView style={styles.flex}>
+    <ThemedView style={[styles.flex, { paddingBottom: tabPadBottom }]}>
       <Stack.Screen options={{ title: t('general.shareManagement') }} />
       {!self?.permissions.share && self ? (
         <View style={styles.pad}>
@@ -92,7 +92,7 @@ export default function SharesScreen() {
       <FlatList
         data={byCreated(shares.data ?? [], shares.dataUpdatedAt)}
         keyExtractor={(s) => s.hash}
-        contentContainerStyle={[styles.list, { paddingBottom: Spacing.three + tabPadBottom }]}
+        contentContainerStyle={styles.list}
         refreshControl={
           <RefreshControl
             refreshing={shares.isRefetching}

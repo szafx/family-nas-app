@@ -29,7 +29,7 @@ export default function SourcesScreen() {
   }
 
   return (
-    <ThemedView style={styles.flex}>
+    <ThemedView style={[styles.flex, { paddingBottom: tabPadBottom }]}>
       <Stack.Screen
         options={{
           title: serverName,
@@ -45,7 +45,7 @@ export default function SourcesScreen() {
       <FlatList
         data={visible}
         keyExtractor={(s) => s.name}
-        contentContainerStyle={[styles.list, { paddingBottom: Spacing.three + tabPadBottom }]}
+        contentContainerStyle={styles.list}
         refreshControl={
           <RefreshControl
             refreshing={sources.isRefetching}

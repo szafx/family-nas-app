@@ -38,7 +38,7 @@ export default function TransfersScreen() {
   ].filter((s) => s.data.length > 0);
 
   return (
-    <ThemedView style={styles.flex}>
+    <ThemedView style={[styles.flex, { paddingBottom: tabPadBottom }]}>
       <Stack.Screen
         options={{
           title: t('mobile.transfers'),
@@ -57,7 +57,7 @@ export default function TransfersScreen() {
       <SectionList
         sections={sections}
         keyExtractor={(x) => x.id}
-        contentContainerStyle={[styles.list, { paddingBottom: Spacing.three + tabPadBottom }]}
+        contentContainerStyle={styles.list}
         stickySectionHeadersEnabled={false}
         ListEmptyComponent={
           <View style={styles.empty}>

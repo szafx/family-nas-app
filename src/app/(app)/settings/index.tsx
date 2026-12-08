@@ -105,9 +105,9 @@ export default function SettingsScreen() {
   const canChangePassword = self?.loginMethod === 'password' && !self.lockPassword;
 
   return (
-    <ThemedView style={styles.flex}>
+    <ThemedView style={[styles.flex, { paddingBottom: tabPadBottom }]}>
       <Stack.Screen options={{ title: t('general.settings') }} />
-      <ScrollView contentContainerStyle={[styles.body, { paddingBottom: Spacing.six + tabPadBottom }]}>
+      <ScrollView contentContainerStyle={styles.body}>
         <Section title={t('mobile.servers')}>
           {profiles.map((p) => {
             const isActive = p.id === activeId;
@@ -314,7 +314,7 @@ function Row({ icon, title, subtitle, detail, onPress, chevron, trailing }: RowP
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  body: { padding: Spacing.three, gap: Spacing.four },
+  body: { padding: Spacing.three, gap: Spacing.four, paddingBottom: Spacing.six },
   section: { gap: Spacing.two },
   sectionTitle: { paddingHorizontal: Spacing.two },
   card: { borderRadius: Radius.medium, overflow: 'hidden' },

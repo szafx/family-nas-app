@@ -1,5 +1,4 @@
 import { Pressable, StyleSheet } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon, type IconName } from '@/components/ui/icon';
 import { Spacing } from '@/constants/theme';
@@ -14,7 +13,6 @@ type FabProps = {
 /** Floating action button, like the web UI's "+" button. */
 export function Fab({ icon, label, onPress }: FabProps) {
   const theme = useTheme();
-  const insets = useSafeAreaInsets();
 
   return (
     <Pressable
@@ -24,7 +22,6 @@ export function Fab({ icon, label, onPress }: FabProps) {
       style={({ pressed }) => [
         styles.fab,
         {
-          bottom: Spacing.three + insets.bottom,
           backgroundColor: pressed ? theme.primaryPressed : theme.primary,
         },
       ]}>
@@ -37,6 +34,7 @@ const styles = StyleSheet.create({
   fab: {
     position: 'absolute',
     right: Spacing.three,
+    bottom: Spacing.three,
     width: 56,
     height: 56,
     borderRadius: 16,

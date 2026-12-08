@@ -47,6 +47,7 @@ example
 
 # Gradle output of the local native modules
 /modules/*/android/build/
+vendor/*/android/build/
 
 # Android build outputs
 android/.gradle/
