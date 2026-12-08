@@ -101,7 +101,8 @@ export function ConnectionBadge() {
 
   // ---- 可拖动：记住位置（本次运行内），双击还原到右下角 ----
   const { width, height } = useWindowDimensions();
-  const [pos, setPos] = useState(savedPos ?? { right: 14, bottom: 150 });
+  // 默认停在文件页 FAB（bottom ≈ 99pt）上方的位置，避免两者重叠；可拖动并双击复位。
+  const [pos, setPos] = useState(savedPos ?? { right: 14, bottom: 190 });
   const [size, setSize] = useState({ w: 0, h: 0 });
   const posRef = useRef(pos);
   posRef.current = pos;
