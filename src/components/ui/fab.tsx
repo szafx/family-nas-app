@@ -1,7 +1,9 @@
-import { Pressable, StyleSheet } from 'react-native';
+import { Platform, Pressable, StyleSheet } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon, type IconName } from '@/components/ui/icon';
 import { Spacing } from '@/constants/theme';
+import { useTabBarPadding } from '@/hooks/use-tab-bar-padding';
 import { useTheme } from '@/hooks/use-theme';
 
 type FabProps = {
@@ -13,6 +15,11 @@ type FabProps = {
 /** Floating action button, like the web UI's "+" button. */
 export function Fab({ icon, label, onPress }: FabProps) {
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
+  const tabPadBottom = useTabBarPadding();
+  // Absolute positioning ignores the screen's own padding, so the tab bar height has to be
+  // added again here (Android's tab bar doesn't float over the page; only the system inset).
+  const bottom = Platform.OS === 'ios' ? tabPadBottom : insets.bottom;
 
   return (
     <Pressable
@@ -22,6 +29,7 @@ export function Fab({ icon, label, onPress }: FabProps) {
       style={({ pressed }) => [
         styles.fab,
         {
+          bottom: Spacing.three + bottom,
           backgroundColor: pressed ? theme.primaryPressed : theme.primary,
         },
       ]}>
@@ -34,7 +42,6 @@ const styles = StyleSheet.create({
   fab: {
     position: 'absolute',
     right: Spacing.three,
-    bottom: Spacing.three,
     width: 56,
     height: 56,
     borderRadius: 16,

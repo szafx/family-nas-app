@@ -87,7 +87,7 @@ export default function SourcesScreen() {
           </Pressable>
         )}
       />
-      <ToastHost />
+      <ToastHost tabbed />
     </ThemedView>
   );
 }

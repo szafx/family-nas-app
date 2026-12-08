@@ -129,7 +129,7 @@ export default function SharesScreen() {
           if (sheetShare) onAction(sheetShare, id);
         }}
       />
-      <ToastHost />
+      <ToastHost tabbed />
     </ThemedView>
   );
 }

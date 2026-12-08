@@ -732,7 +732,7 @@ export default function FolderScreen() {
           else await actions.createFolder(source, dir, value);
         }}
       />
-      <ToastHost aboveFab={perms.create && !selecting} />
+      <ToastHost tabbed aboveFab={perms.create && !selecting} />
     </ThemedView>
   );
 }

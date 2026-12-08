@@ -72,7 +72,7 @@ export default function TransfersScreen() {
         )}
         renderItem={({ item }) => <TransferRow transfer={item} />}
       />
-      <ToastHost />
+      <ToastHost tabbed />
     </ThemedView>
   );
 }

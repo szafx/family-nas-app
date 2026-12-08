@@ -1,11 +1,12 @@
 import { useIsFocused } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet } from 'react-native';
+import { Platform, Pressable, StyleSheet } from 'react-native';
 import Animated, { FadeInDown, FadeOutDown } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
 import { Radius, Spacing } from '@/constants/theme';
+import { useTabBarPadding } from '@/hooks/use-tab-bar-padding';
 import { useTheme } from '@/hooks/use-theme';
 import { dismissToast, newToastHostId, registerToastHost, useToast } from '@/lib/toast';
 
@@ -15,18 +16,25 @@ const FAB_CLEARANCE = 56 + Spacing.two;
 type ToastHostProps = {
   /** Lifts the snackbar above the screen's floating action button. */
   aboveFab?: boolean;
+  /** Screen sits inside the tab bar; keep the snackbar above it. */
+  tabbed?: boolean;
 };
 
 /**
  * Draws `toast()` messages as a themed snackbar at the bottom of this screen. Mount it as the
  * last child of each screen's root view; only the focused screen's host draws.
  */
-export function ToastHost({ aboveFab }: ToastHostProps) {
+export function ToastHost({ aboveFab, tabbed }: ToastHostProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  const tabPadBottom = useTabBarPadding();
   const focused = useIsFocused();
   const [hostId] = useState(newToastHostId);
   const { toast, activeHost } = useToast();
+
+  // Absolute positioning ignores the screen's own padding, so the tab bar height has to be
+  // added again for tab screens (only iOS floats the bar; elsewhere the safe area suffices).
+  const bottomInset = tabbed && Platform.OS === 'ios' ? tabPadBottom : insets.bottom;
 
   useEffect(() => {
     if (focused) return registerToastHost(hostId);
@@ -42,7 +50,7 @@ export function ToastHost({ aboveFab }: ToastHostProps) {
       pointerEvents="box-none"
       style={[
         styles.wrap,
-        { bottom: Spacing.three + insets.bottom + (aboveFab ? FAB_CLEARANCE : 0) },
+        { bottom: Spacing.three + bottomInset + (aboveFab ? FAB_CLEARANCE : 0) },
       ]}>
       <Pressable
         accessibilityRole="alert"

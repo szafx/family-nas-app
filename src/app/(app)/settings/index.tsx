@@ -256,7 +256,7 @@ export default function SettingsScreen() {
         }}
         onCancel={() => setRenaming(null)}
       />
-      <ToastHost />
+      <ToastHost tabbed />
     </ThemedView>
   );
 }
