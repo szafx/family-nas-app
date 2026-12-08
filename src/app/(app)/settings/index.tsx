@@ -135,14 +135,14 @@ export default function SettingsScreen() {
               />
             );
           })}
-                    <Row
+          <Row
             icon="system_update"
             title="检查更新"
             subtitle={`当前版本 v${Constants.expoConfig?.version ?? ''}`}
             onPress={requestUpdateCheck}
             chevron
           />
-<Row icon="add" title={t('mobile.addServer')} onPress={startAdding} />
+          <Row icon="add" title={t('mobile.addServer')} onPress={startAdding} />
           {isPlainHttp(server.baseUrl) ? (
             <Banner kind="warning" message={t('mobile.httpWarning')} />
           ) : null}
@@ -165,7 +165,11 @@ export default function SettingsScreen() {
           <Row
             icon="account_circle"
             title={self?.username ?? '…'}
-            subtitle={self ? `${t('settings.loginMethod')}: ${t(`settings.loginMethods.${self.loginMethod}`, { defaultValue: self.loginMethod })}` : undefined}
+            subtitle={
+              self
+                ? `${t('settings.loginMethod')}: ${t(`settings.loginMethods.${self.loginMethod}`, { defaultValue: self.loginMethod })}`
+                : undefined
+            }
           />
           {canChangePassword ? (
             <Row
@@ -183,6 +187,20 @@ export default function SettingsScreen() {
             title={t('mobile.downloadFolder')}
             subtitle={downloadDirLabel(prefs.downloadDirUri) ?? t('mobile.downloadFolderUnset')}
             onPress={() => void ensureDownloadDir(true)}
+            chevron
+          />
+        </Section>
+
+        <Section title="备份">
+          <Row
+            icon="backup"
+            title="相册备份"
+            subtitle={
+              prefs.backupEnabled
+                ? `已开启 · ${prefs.backupDeviceName ?? ''}`
+                : '把手机相册自动备份到网盘'
+            }
+            onPress={() => router.push('/backup')}
             chevron
           />
         </Section>

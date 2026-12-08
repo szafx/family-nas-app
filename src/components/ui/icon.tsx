@@ -12,6 +12,7 @@ const IOS_SYMBOLS: Record<string, string> = {
   add_link: 'link.badge.plus',
   arrow_drop_down: 'chevron.down',
   arrow_forward: 'arrow.forward',
+  backup: 'icloud.and.arrow.up',
   brightness_6: 'sun.max',
   check: 'checkmark',
   check_circle: 'checkmark.circle.fill',
@@ -85,12 +86,14 @@ const IOS_SYMBOLS: Record<string, string> = {
   smartphone: 'iphone',
   timer_off: 'timer',
   upload: 'arrow.up.circle',
+  videocam: 'video',
   view_list: 'list.bullet',
   sync: 'arrow.triangle.2.circlepath',
   more_horiz: 'ellipsis',
   keyboard_arrow_up: 'chevron.up',
   keyboard_arrow_down: 'chevron.down',
   warning: 'exclamationmark.triangle',
+  wifi: 'wifi',
 };
 
 type IconProps = {

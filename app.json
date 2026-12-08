@@ -2,7 +2,7 @@
   "expo": {
     "name": "家庭网盘",
     "slug": "filebrowser-app",
-    "version": "1.9.8",
+    "version": "1.10.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "filebrowserapp",
@@ -25,7 +25,7 @@
         "android.permission.WRITE_EXTERNAL_STORAGE",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
       ],
-      "versionCode": 19
+      "versionCode": 20
     },
     "plugins": [
       "expo-router",
@@ -73,10 +73,7 @@
         "expo-localization",
         {
           "supportedLocales": {
-            "android": [
-              "en",
-              "uk"
-            ]
+            "android": ["en", "uk"]
           }
         }
       ],
@@ -89,7 +86,16 @@
         }
       ],
       "expo-asset",
-      "@lunarr/mpv-player"
+      "@lunarr/mpv-player",
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "允许「家庭网盘」读取相册，把照片自动备份到你的网盘。",
+          "savePhotosPermission": false,
+          "isAccessMediaLocationEnabled": false
+        }
+      ],
+      "expo-background-task"
     ],
     "experiments": {
       "typedRoutes": true,
@@ -104,7 +110,7 @@
     "owner": "sprytnyks-team",
     "ios": {
       "bundleIdentifier": "dev.sprytnyk.filebrowser",
-      "buildNumber": "19",
+      "buildNumber": "20",
       "supportsTablet": true,
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
