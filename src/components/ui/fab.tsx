@@ -33,7 +33,7 @@ export function Fab({ icon, label, onPress }: FabProps) {
           backgroundColor: pressed ? theme.primaryPressed : theme.primary,
         },
       ]}>
-      <Icon name={icon} color={theme.onPrimary} size={28} />
+      <Icon name={icon} color={theme.onPrimary} size={24} />
     </Pressable>
   );
 }
@@ -42,9 +42,9 @@ const styles = StyleSheet.create({
   fab: {
     position: 'absolute',
     right: Spacing.three,
-    width: 56,
-    height: 56,
-    borderRadius: 16,
+    width: 44,
+    height: 44,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
     elevation: 4,

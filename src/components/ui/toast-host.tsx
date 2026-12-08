@@ -11,7 +11,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { dismissToast, newToastHostId, registerToastHost, useToast } from '@/lib/toast';
 
 /** Floating action button height plus its gap, for screens that show one. */
-const FAB_CLEARANCE = 56 + Spacing.two;
+const FAB_CLEARANCE = 44 + Spacing.two;
 
 type ToastHostProps = {
   /** Lifts the snackbar above the screen's floating action button. */
