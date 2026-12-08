@@ -440,6 +440,10 @@ export default function FolderScreen() {
     <Stack.Screen
       options={{
         title,
+        // The search bar forces a translucent header, which lays the page out underneath the
+        // navigation bar; the list then starts behind the search field and its first rows are
+        // unreachable-looking. Keep the header opaque so the page starts below it.
+        headerTransparent: false,
         // At the top of a single-source server, name the server and show the source under it.
         headerTitle:
           stackRoot && !selecting

@@ -13,6 +13,7 @@ import { ToastHost } from '@/components/ui/toast-host';
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { useSources } from '@/hooks/use-sources';
+import { useTabBarPadding } from '@/hooks/use-tab-bar-padding';
 import { errorMessage } from '@/lib/notify';
 
 /** Lists the user's sources; with only one, goes straight into it. */
@@ -21,6 +22,7 @@ export default function SourcesScreen() {
   const theme = useTheme();
   const { sources, self, visible } = useSources();
   const serverName = useServerName();
+  const tabPadBottom = useTabBarPadding();
 
   if (visible.length === 1) {
     return <Redirect href={{ pathname: '/files/[source]', params: { source: visible[0].name } }} />;
@@ -43,7 +45,7 @@ export default function SourcesScreen() {
       <FlatList
         data={visible}
         keyExtractor={(s) => s.name}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={[styles.list, { paddingBottom: Spacing.three + tabPadBottom }]}
         refreshControl={
           <RefreshControl
             refreshing={sources.isRefetching}

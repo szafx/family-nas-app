@@ -15,6 +15,7 @@ import { ToastHost } from '@/components/ui/toast-host';
 import { Radius, Spacing } from '@/constants/theme';
 import { useShareActions } from '@/hooks/use-share-actions';
 import { useShares } from '@/hooks/use-shares';
+import { useTabBarPadding } from '@/hooks/use-tab-bar-padding';
 import { useTheme } from '@/hooks/use-theme';
 import { errorMessage } from '@/lib/notify';
 import { kindFromName, kindIcon } from '@/lib/files';
@@ -34,6 +35,7 @@ import { useSelf } from '@/session/session';
 export default function SharesScreen() {
   const { t } = useTranslation();
   const theme = useTheme();
+  const tabPadBottom = useTabBarPadding();
   const { data: self } = useSelf();
   const shares = useShares();
   // Tabs stay mounted, so reload on every visit: links made in the web UI or deleted there
@@ -90,7 +92,7 @@ export default function SharesScreen() {
       <FlatList
         data={byCreated(shares.data ?? [], shares.dataUpdatedAt)}
         keyExtractor={(s) => s.hash}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={[styles.list, { paddingBottom: Spacing.three + tabPadBottom }]}
         refreshControl={
           <RefreshControl
             refreshing={shares.isRefetching}

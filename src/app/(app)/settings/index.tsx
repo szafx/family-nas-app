@@ -19,6 +19,7 @@ import { ToastHost } from '@/components/ui/toast-host';
 import { requestUpdateCheck } from '@/components/update-gate';
 import { Radius, Spacing } from '@/constants/theme';
 import { useSources } from '@/hooks/use-sources';
+import { useTabBarPadding } from '@/hooks/use-tab-bar-padding';
 import { useTheme } from '@/hooks/use-theme';
 import { isPlainHttp } from '@/lib/url';
 import { authenticate, canUseScreenLock } from '@/lock/lock-state';
@@ -52,6 +53,7 @@ export default function SettingsScreen() {
   const [lockAvailable, setLockAvailable] = useState<boolean | null>(null);
   const menu = useActionSheet();
   const [renaming, setRenaming] = useState<ServerProfile | null>(null);
+  const tabPadBottom = useTabBarPadding();
 
   useEffect(() => {
     void canUseScreenLock().then(setLockAvailable);
@@ -105,7 +107,7 @@ export default function SettingsScreen() {
   return (
     <ThemedView style={styles.flex}>
       <Stack.Screen options={{ title: t('general.settings') }} />
-      <ScrollView contentContainerStyle={styles.body}>
+      <ScrollView contentContainerStyle={[styles.body, { paddingBottom: Spacing.six + tabPadBottom }]}>
         <Section title={t('mobile.servers')}>
           {profiles.map((p) => {
             const isActive = p.id === activeId;
@@ -312,7 +314,7 @@ function Row({ icon, title, subtitle, detail, onPress, chevron, trailing }: RowP
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  body: { padding: Spacing.three, gap: Spacing.four, paddingBottom: Spacing.six },
+  body: { padding: Spacing.three, gap: Spacing.four },
   section: { gap: Spacing.two },
   sectionTitle: { paddingHorizontal: Spacing.two },
   card: { borderRadius: Radius.medium, overflow: 'hidden' },

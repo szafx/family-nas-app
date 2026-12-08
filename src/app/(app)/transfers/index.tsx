@@ -9,6 +9,7 @@ import { Icon } from '@/components/ui/icon';
 import { ToastHost } from '@/components/ui/toast-host';
 import { Radius, Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
+import { useTabBarPadding } from '@/hooks/use-tab-bar-padding';
 import { formatLocale } from '@/i18n';
 import { formatDuration, formatSize } from '@/lib/files';
 import { profileName, useServers } from '@/session/servers';
@@ -25,6 +26,7 @@ import {
 export default function TransfersScreen() {
   const { t } = useTranslation();
   const transfers = useTransfers();
+  const tabPadBottom = useTabBarPadding();
   const running = transfers.filter(isRunning);
   // Newest first; finished ones by when they ended.
   const finished = transfers
@@ -55,7 +57,7 @@ export default function TransfersScreen() {
       <SectionList
         sections={sections}
         keyExtractor={(x) => x.id}
-        contentContainerStyle={styles.list}
+        contentContainerStyle={[styles.list, { paddingBottom: Spacing.three + tabPadBottom }]}
         stickySectionHeadersEnabled={false}
         ListEmptyComponent={
           <View style={styles.empty}>
