@@ -20,8 +20,10 @@ import { uploadFiles, type PickedFile } from '@/transfers/upload';
 
 import { getBackupState, setBackupState, type SyncOutcome } from './store';
 
-/** 网盘里的备份根目录：/照片备份/<设备名>/<年>/<月>/ */
+/** 网盘里的备份根目录：/照片备份/<设备名>/<相簿名>/ */
 export const BACKUP_ROOT = '照片备份';
+/** 不属于任何相簿的照片放到这个文件夹。 */
+export const CAMERA_ROLL = '相机胶卷';
 /** 每次向相册查询的页大小。 */
 const PAGE = 200;
 /** 每批同时交给上传队列的文件数。 */
@@ -62,6 +64,11 @@ function cleanupTemp() {
   tempFiles.clear();
 }
 
+/** 相簿名 → 文件夹名：去掉文件系统不认的字符。 */
+function sanitizeDirName(raw: string): string {
+  return raw.replace(/[\\/:*?"<>|]/g, '').trim() || '未命名相簿';
+}
+
 async function ensureDir(source: string, path: string) {
   const parent = path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : '';
   const name = path.slice(path.lastIndexOf('/') + 1);
@@ -70,11 +77,6 @@ async function ensureDir(source: string, path: string) {
   } catch {
     // 已存在（409）也继续。
   }
-}
-
-function monthOf(ts: number): string {
-  const d = new Date(ts);
-  return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}`;
 }
 
 /** 扫描相册中水位线之后的照片/视频（按创建时间升序）。 */
@@ -101,13 +103,32 @@ async function scanAssets(
   return out.slice(0, limit);
 }
 
+/** 资产所属的相簿名（清洗后去重）；空数组表示不属于任何相簿。 */
+async function albumDirNamesOf(assetId: string): Promise<string[]> {
+  try {
+    const albums = await new Asset(assetId).getAlbums();
+    const names: string[] = [];
+    for (const album of albums) {
+      try {
+        const title = sanitizeDirName(await album.getTitle());
+        if (!names.includes(title)) names.push(title);
+      } catch {
+        // 拿不到名字就跳过。
+      }
+    }
+    return names;
+  } catch {
+    return [];
+  }
+}
+
 /**
  * 取资产的可上传文件。相册文件（/var/mobile/Media/…）对分块上传可直接读取；
  * 但小文件走的原生普通上传任务对相册路径会发出空 body（实测 0 字节），
  * 所以小文件先复制进 App 沙盒缓存再传，传完删除。
  * 返回 null 表示内容不可读（iCloud-only 等），跳过不上传。
  */
-async function prepareFile(id: string, name: string): Promise<PickedFile | null> {
+async function prepareFile(id: string, name: string): Promise<Omit<PickedFile, 'relDir'> | null> {
   let uri: string | null = null;
   try {
     uri = await new Asset(id).getUri();
@@ -156,9 +177,69 @@ function chunk<T>(items: T[], size: number): T[][] {
   return chunks;
 }
 
+/** 列目录已有文件（名 → 大小）；0 字节的视为未备份。 */
+async function listExisting(source: string, dir: string): Promise<Map<string, number>> {
+  const names = new Map<string, number>();
+  try {
+    const listing = await getListing(source, `/${dir}/`);
+    for (const item of listing.items) {
+      if (!item.isDir && item.size > 0) names.set(item.name, item.size);
+    }
+  } catch {
+    // 目录还不存在。
+  }
+  return names;
+}
+
+/** 把一批文件交给上传队列并等全部结束；返回 [成功数, 失败数]。 */
+async function uploadBatch(
+  source: string,
+  deviceDir: string,
+  files: PickedFile[],
+  onProgress: () => void,
+): Promise<[number, number]> {
+  if (files.length === 0) return [0, 0];
+  let uploaded = 0;
+  let failed = 0;
+  let remaining = files.length;
+  let resolveDone: () => void = () => {};
+  const done = new Promise<void>((resolve) => {
+    resolveDone = resolve;
+  });
+  const ids = uploadFiles(
+    files,
+    { source, dir: `/${deviceDir}/`, overwrite: false, chunkSizeMb: CHUNK_MB },
+    (ok) => {
+      if (ok) uploaded++;
+      else failed++;
+      onProgress();
+      if (--remaining === 0) resolveDone();
+    },
+  );
+  for (const id of ids) activeIds.add(id);
+  await done;
+  activeIds.clear();
+  cleanupTemp();
+  return [uploaded, failed];
+}
+
+function finishManual(outcome: SyncOutcome, error?: string): SyncOutcome {
+  running = false;
+  cleanupTemp();
+  setBackupState({
+    running: false,
+    lastRunAt: Date.now(),
+    lastOutcome: outcome,
+    lastError: error ?? null,
+  });
+  return outcome;
+}
+
 /**
- * 同步一轮相册到网盘。`background` 为 true 时按后台限额处理，且绝不请求交互
- * （缺上传密码直接放弃本轮，等前台补）。用户暂停（backupPaused）时同样跳过。
+ * 同步一轮相册到网盘。照片按所属相簿归到各自文件夹（不属于任何相簿的进「相机胶卷」），
+ * 同一张照片属于多个相簿时各文件夹各存一份。
+ * `background` 为 true 时按后台限额处理，且绝不请求交互（缺上传密码放弃本轮）；
+ * 用户暂停（backupPaused）时同样跳过。
  */
 export async function syncPhotos(opts: { background?: boolean } = {}): Promise<SyncOutcome> {
   const background = opts.background === true;
@@ -206,21 +287,13 @@ export async function syncPhotos(opts: { background?: boolean } = {}): Promise<S
     const assets = await scanAssets(since, prefs.backupIncludeVideos, limit);
     setBackupState({ total: assets.length });
 
-    // 每个月目录只列一次，缓存「已备份文件名 → 大小」（0 字节的视为未备份）。
-    const monthBackedUp = new Map<string, Map<string, number>>();
-    const namesOf = async (month: string): Promise<Map<string, number>> => {
-      let names = monthBackedUp.get(month);
+    // 每个相簿文件夹只列一次已有文件。
+    const dirExisting = new Map<string, Map<string, number>>();
+    const existingOf = async (dir: string): Promise<Map<string, number>> => {
+      let names = dirExisting.get(dir);
       if (!names) {
-        names = new Map();
-        try {
-          const listing = await getListing(source.name, `/${deviceDir}/${month}/`);
-          for (const item of listing.items) {
-            if (!item.isDir && item.size > 0) names.set(item.name, item.size);
-          }
-        } catch {
-          // 目录还不存在。
-        }
-        monthBackedUp.set(month, names);
+        names = await listExisting(source.name, `${deviceDir}/${dir}`);
+        dirExisting.set(dir, names);
       }
       return names;
     };
@@ -229,19 +302,14 @@ export async function syncPhotos(opts: { background?: boolean } = {}): Promise<S
     let skipped = 0;
     let failed = 0;
     let watermark = prefs.backupWatermark;
+    const report = () => setBackupState({ uploaded, skipped, failed });
 
     for (const batch of chunk(assets, BATCH)) {
       if (getPrefs().backupPaused) return finish('paused');
       const files: PickedFile[] = [];
       for (const meta of batch) {
-        const ts = meta.creationTime ?? Date.now();
-        const month = monthOf(ts);
         const name = meta.filename ?? `${meta.id.split('/').pop() ?? meta.id}.jpg`;
-        const names = await namesOf(month);
-        if (names.has(name)) {
-          skipped++;
-          continue;
-        }
+
         // iCloud-only 的照片默认跳过（本地无文件，取 URI 会触发下载）。
         // getIsInCloud 仅 iOS 有实现，Android 抛异常按「本地」处理。
         let inCloud = false;
@@ -254,38 +322,38 @@ export async function syncPhotos(opts: { background?: boolean } = {}): Promise<S
           skipped++;
           continue;
         }
+
+        const albumDirs = await albumDirNamesOf(meta.id);
+        const dirs = albumDirs.length > 0 ? albumDirs : [CAMERA_ROLL];
+
+        // 该文件在哪些相簿文件夹里还缺。
+        const missing: string[] = [];
+        for (const dir of dirs) {
+          const existing = await existingOf(dir);
+          if (!existing.has(name)) missing.push(dir);
+        }
+        if (missing.length === 0) {
+          skipped++;
+          continue;
+        }
+
         const picked = await prepareFile(meta.id, name);
         if (!picked) {
           failed++;
           continue;
         }
-        await ensureDir(source.name, `${deviceDir}/${month}`);
-        picked.relDir = month;
-        files.push(picked);
-        names.set(name, picked.size);
+        for (const dir of missing) {
+          await ensureDir(source.name, `${deviceDir}/${dir}`);
+          files.push({ ...picked, relDir: dir });
+          dirExisting.get(dir)!.set(name, picked.size);
+        }
       }
 
       if (files.length > 0) {
-        activeIds.clear();
-        let remaining = files.length;
-        let markDone: () => void = () => {};
-        const allSettled = new Promise<void>((resolve) => {
-          markDone = resolve;
-        });
-        const ids = uploadFiles(
-          files,
-          { source: source.name, dir: `/${deviceDir}/`, overwrite: false, chunkSizeMb: CHUNK_MB },
-          (ok) => {
-            if (ok) uploaded++;
-            else failed++;
-            setBackupState({ uploaded, skipped, failed });
-            if (--remaining === 0) markDone();
-          },
-        );
-        for (const id of ids) activeIds.add(id);
-        await allSettled;
-        activeIds.clear();
-        cleanupTemp();
+        const [ok, bad] = await uploadBatch(source.name, deviceDir, files, report);
+        uploaded += ok;
+        failed += bad;
+        report();
       }
 
       const maxTs = Math.max(...batch.map((m) => m.creationTime ?? 0));
@@ -293,13 +361,133 @@ export async function syncPhotos(opts: { background?: boolean } = {}): Promise<S
         watermark = maxTs;
         setPrefs({ backupWatermark: watermark });
       }
-      setBackupState({ uploaded, skipped, failed });
       if (background && uploaded + failed >= BACKGROUND_LIMIT) break;
     }
 
     return finish(failed > 0 && uploaded === 0 ? 'error' : 'done');
   } catch (e) {
     return finish('error', e instanceof Error ? e.message : String(e));
+  }
+}
+
+/** 上传一批用户手选的文件（选择照片备份）：按归属相簿分目录，查不到归属的进相机胶卷。 */
+export async function backupPickedFiles(picked: PickedFile[]): Promise<SyncOutcome> {
+  const prefs = getPrefs();
+  if (!prefs.backupDeviceName) return 'disabled';
+  if (running) return 'busy';
+  running = true;
+  setBackupState({ running: true, total: picked.length, uploaded: 0, skipped: 0, failed: 0 });
+  try {
+    if (!getUploadPass()) {
+      running = false;
+      return 'need-password';
+    }
+    const sources = await getSources();
+    const source = sources.find((s) => !s.readOnly) ?? sources[0];
+    if (!source) return finishManual('error');
+    const deviceDir = `${BACKUP_ROOT}/${prefs.backupDeviceName}`;
+    await ensureDir(source.name, BACKUP_ROOT);
+    await ensureDir(source.name, deviceDir);
+
+    const files: PickedFile[] = [];
+    for (const f of picked) {
+      const dirs = f.assetId ? await albumDirNamesOf(f.assetId) : [];
+      const dir = dirs.length > 0 ? dirs[0] : CAMERA_ROLL;
+      await ensureDir(source.name, `${deviceDir}/${dir}`);
+      files.push({ ...f, relDir: dir });
+    }
+    const [ok, bad] = await uploadBatch(source.name, deviceDir, files, () => {});
+    running = false;
+    setBackupState({
+      running: false,
+      uploaded: ok,
+      failed: bad,
+      lastRunAt: Date.now(),
+      lastOutcome: bad > 0 && ok === 0 ? 'error' : 'done',
+    });
+    return bad > 0 && ok === 0 ? 'error' : 'done';
+  } catch (e) {
+    return finishManual('error', e instanceof Error ? e.message : String(e));
+  }
+}
+
+/** 备份整个指定相簿到它的同名文件夹（相簿页用）。不动自动备份的水位线。 */
+export async function backupAlbumById(albumId: string): Promise<SyncOutcome> {
+  const prefs = getPrefs();
+  if (!prefs.backupDeviceName) return 'disabled';
+  if (running) return 'busy';
+  if (prefs.backupPaused) return 'paused';
+  running = true;
+  setBackupState({ running: true, total: 0, uploaded: 0, skipped: 0, failed: 0, lastError: null });
+  try {
+    if (!getUploadPass()) {
+      running = false;
+      return 'need-password';
+    }
+    const sources = await getSources();
+    const source = sources.find((s) => !s.readOnly) ?? sources[0];
+    if (!source) return finishManual('error');
+    const deviceDir = `${BACKUP_ROOT}/${prefs.backupDeviceName}`;
+    await ensureDir(source.name, BACKUP_ROOT);
+    await ensureDir(source.name, deviceDir);
+
+    const album = new Album(albumId);
+    let title: string;
+    try {
+      title = sanitizeDirName(await album.getTitle());
+    } catch {
+      title = '未命名相簿';
+    }
+    const dir = `${deviceDir}/${title}`;
+    await ensureDir(source.name, dir);
+    const existing = await listExisting(source.name, dir);
+
+    let uploaded = 0;
+    let skipped = 0;
+    let failed = 0;
+    let scanned = 0;
+    let offset = 0;
+    const report = () => setBackupState({ total: scanned, uploaded, skipped, failed });
+
+    for (;;) {
+      if (getPrefs().backupPaused) return finishManual('paused');
+      const page = await new Query()
+        .album(album)
+        .orderBy({ key: AssetField.CREATION_TIME, ascending: true })
+        .limit(PAGE)
+        .offset(offset)
+        .exeForMetadata();
+      if (page.length === 0) break;
+      scanned += page.length;
+      offset += page.length;
+      report();
+
+      for (const batch of chunk(page, BATCH)) {
+        const files: PickedFile[] = [];
+        for (const meta of batch) {
+          const name = meta.filename ?? `${meta.id.split('/').pop() ?? meta.id}.jpg`;
+          if (existing.has(name)) {
+            skipped++;
+            continue;
+          }
+          const picked = await prepareFile(meta.id, name);
+          if (!picked) {
+            failed++;
+            continue;
+          }
+          files.push({ ...picked, relDir: title });
+          existing.set(name, picked.size);
+        }
+        const [ok, bad] = await uploadBatch(source.name, deviceDir, files, report);
+        uploaded += ok;
+        failed += bad;
+        report();
+      }
+      if (page.length < PAGE) break;
+    }
+    return finishManual(failed > 0 && uploaded === 0 ? 'error' : 'done');
+  } catch (e) {
+    return finishManual('error', e instanceof Error ? e.message : String(e));
   }
 }
 
@@ -314,186 +502,24 @@ export async function statBackupDir(): Promise<{ files: number; bytes: number }>
     const deviceDir = `${BACKUP_ROOT}/${prefs.backupDeviceName}`;
     let files = 0;
     let bytes = 0;
-    const years = await getListing(source.name, `/${deviceDir}/`);
-    for (const y of years.items) {
-      if (!y.isDir) continue;
+    const dirs = await getListing(source.name, `/${deviceDir}/`);
+    for (const d of dirs.items) {
+      if (!d.isDir) continue;
       try {
-        const months = await getListing(source.name, `/${deviceDir}/${y.name}/`);
-        for (const m of months.items) {
-          if (!m.isDir) continue;
-          try {
-            const list = await getListing(source.name, `/${deviceDir}/${y.name}/${m.name}/`);
-            for (const f of list.items) {
-              if (!f.isDir && f.size > 0) {
-                files++;
-                bytes += f.size;
-              }
-            }
-          } catch {
-            // 月目录列不出来就跳过。
+        const list = await getListing(source.name, `/${deviceDir}/${d.name}/`);
+        for (const f of list.items) {
+          if (!f.isDir && f.size > 0) {
+            files++;
+            bytes += f.size;
           }
         }
       } catch {
-        // 年目录列不出来就跳过。
+        // 目录列不出来就跳过。
       }
     }
     return { files, bytes };
   } catch {
     return { files: 0, bytes: 0 };
-  }
-}
-
-/** 上传一批用户手选的文件到备份目录（按当前月份归类）。 */
-export async function backupPickedFiles(picked: PickedFile[]): Promise<SyncOutcome> {
-  const prefs = getPrefs();
-  if (!prefs.backupDeviceName) return 'disabled';
-  if (running) return 'busy';
-  running = true;
-  setBackupState({ running: true, total: picked.length, uploaded: 0, skipped: 0, failed: 0 });
-  try {
-    if (!getUploadPass()) {
-      running = false;
-      return 'need-password';
-    }
-    const sources = await getSources();
-    const source = sources.find((s) => !s.readOnly) ?? sources[0];
-    if (!source) return 'error';
-    const deviceDir = `${BACKUP_ROOT}/${prefs.backupDeviceName}`;
-    const month = monthOf(Date.now());
-    await ensureDir(source.name, BACKUP_ROOT);
-    await ensureDir(source.name, deviceDir);
-    await ensureDir(source.name, `${deviceDir}/${month}`);
-
-    let uploaded = 0;
-    let failed = 0;
-    let remaining = picked.length;
-    let resolveDone: () => void = () => {};
-    const done = new Promise<void>((resolve) => {
-      resolveDone = resolve;
-    });
-    const ids = uploadFiles(
-      picked,
-      { source: source.name, dir: `/${deviceDir}/`, overwrite: false, chunkSizeMb: CHUNK_MB },
-      (ok) => {
-        if (ok) uploaded++;
-        else failed++;
-        setBackupState({ uploaded, skipped: 0, failed });
-        if (--remaining === 0) resolveDone();
-      },
-    );
-    for (const id of ids) activeIds.add(id);
-    await done;
-    activeIds.clear();
-    running = false;
-    setBackupState({
-      running: false,
-      lastRunAt: Date.now(),
-      lastError: null,
-      lastOutcome: failed > 0 && uploaded === 0 ? 'error' : 'done',
-    });
-    return failed > 0 && uploaded === 0 ? 'error' : 'done';
-  } catch (e) {
-    running = false;
-    setBackupState({
-      running: false,
-      lastRunAt: Date.now(),
-      lastError: e instanceof Error ? e.message : String(e),
-    });
-    return 'error';
-  }
-}
-
-/** 备份整个指定相簿（相簿页用）。不动自动备份的水位线。 */
-export async function backupAlbumById(albumId: string): Promise<SyncOutcome> {
-  const prefs = getPrefs();
-  if (!prefs.backupDeviceName) return 'disabled';
-  if (running) return 'busy';
-  if (prefs.backupPaused) return 'paused';
-  running = true;
-  setBackupState({ running: true, total: 0, uploaded: 0, skipped: 0, failed: 0, lastError: null });
-  const finish = (outcome: SyncOutcome): SyncOutcome => {
-    running = false;
-    cleanupTemp();
-    setBackupState({ running: false, lastRunAt: Date.now(), lastOutcome: outcome });
-    return outcome;
-  };
-  try {
-    if (!getUploadPass()) {
-      running = false;
-      return 'need-password';
-    }
-    const sources = await getSources();
-    const source = sources.find((s) => !s.readOnly) ?? sources[0];
-    if (!source) return finish('error');
-    const deviceDir = `${BACKUP_ROOT}/${prefs.backupDeviceName}`;
-    await ensureDir(source.name, BACKUP_ROOT);
-    await ensureDir(source.name, deviceDir);
-
-    const album = new Album(albumId);
-    let uploaded = 0;
-    let failed = 0;
-    let scanned = 0;
-    let offset = 0;
-    for (;;) {
-      if (getPrefs().backupPaused) return finish('paused');
-      const page = await new Query()
-        .album(album)
-        .orderBy({ key: AssetField.CREATION_TIME, ascending: true })
-        .limit(PAGE)
-        .offset(offset)
-        .exeForMetadata();
-      if (page.length === 0) break;
-      scanned += page.length;
-      offset += page.length;
-      setBackupState({ total: scanned, uploaded, failed });
-
-      for (const batch of chunk(page, BATCH)) {
-        const files: PickedFile[] = [];
-        for (const meta of batch) {
-          const month = monthOf(meta.creationTime ?? Date.now());
-          const name = meta.filename ?? `${meta.id.split('/').pop() ?? meta.id}.jpg`;
-          const picked = await prepareFile(meta.id, name);
-          if (!picked) {
-            failed++;
-            continue;
-          }
-          await ensureDir(source.name, `${deviceDir}/${month}`);
-          picked.relDir = month;
-          files.push(picked);
-        }
-        if (files.length > 0) {
-          let remaining = files.length;
-          let resolveDone: () => void = () => {};
-          const done = new Promise<void>((resolve) => {
-            resolveDone = resolve;
-          });
-          const ids = uploadFiles(
-            files,
-            { source: source.name, dir: `/${deviceDir}/`, overwrite: false, chunkSizeMb: CHUNK_MB },
-            (ok) => {
-              if (ok) uploaded++;
-              else failed++;
-              setBackupState({ total: scanned, uploaded, failed });
-              if (--remaining === 0) resolveDone();
-            },
-          );
-          for (const id of ids) activeIds.add(id);
-          await done;
-          activeIds.clear();
-          cleanupTemp();
-        }
-      }
-      if (page.length < PAGE) break;
-    }
-    return finish(failed > 0 && uploaded === 0 ? 'error' : 'done');
-  } catch (e) {
-    running = false;
-    setBackupState({
-      running: false,
-      lastRunAt: Date.now(),
-      lastError: e instanceof Error ? e.message : String(e),
-    });
-    return 'error';
   }
 }
 

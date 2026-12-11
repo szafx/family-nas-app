@@ -26,6 +26,8 @@ export type PickedFile = {
   name: string;
   size: number;
   mimeType: string | null;
+  /** 相册资产 id（系统相册选择器提供），备份时用于查询所属相簿。 */
+  assetId?: string;
   /** Subfolder under the upload target, without slashes at the ends ("" or "a/b"). */
   relDir?: string;
 };
@@ -78,6 +80,7 @@ export async function pickMedia(): Promise<PickedFile[]> {
       name,
       size: a.fileSize ?? new File(a.uri).size ?? 0,
       mimeType: a.mimeType ?? null,
+      assetId: a.assetId ?? undefined,
     };
   });
 }

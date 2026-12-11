@@ -97,6 +97,7 @@ const IOS_SYMBOLS: Record<string, string> = {
   keyboard_arrow_down: 'chevron.down',
   warning: 'exclamationmark.triangle',
   wifi: 'wifi',
+  restart_alt: 'arrow.counterclockwise',
 };
 
 type IconProps = {

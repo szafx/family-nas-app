@@ -234,6 +234,16 @@ export default function BackupScreen() {
             }
             subtitle="直接统计网盘备份目录里的实际文件"
           />
+          <Row
+            icon="restart_alt"
+            title="重置备份进度"
+            subtitle="网盘备份被清空后点此，下轮从相册最早重新比对（已有文件自动跳过）"
+            onPress={() => {
+              setPrefs({ backupWatermark: 0 });
+              toast('已重置，下次同步将从头比对');
+            }}
+            chevron
+          />
           {state.running && state.total > 0 ? (
             <View style={styles.progressWrap}>
               <View style={[styles.progressTrack, { backgroundColor: theme.surfaceSecondary }]}>
