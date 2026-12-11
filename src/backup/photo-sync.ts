@@ -1,5 +1,6 @@
 import { File, Paths } from 'expo-file-system';
 import {
+  Album,
   Asset,
   AssetField,
   MediaType,
@@ -339,6 +340,160 @@ export async function statBackupDir(): Promise<{ files: number; bytes: number }>
     return { files, bytes };
   } catch {
     return { files: 0, bytes: 0 };
+  }
+}
+
+/** 上传一批用户手选的文件到备份目录（按当前月份归类）。 */
+export async function backupPickedFiles(picked: PickedFile[]): Promise<SyncOutcome> {
+  const prefs = getPrefs();
+  if (!prefs.backupDeviceName) return 'disabled';
+  if (running) return 'busy';
+  running = true;
+  setBackupState({ running: true, total: picked.length, uploaded: 0, skipped: 0, failed: 0 });
+  try {
+    if (!getUploadPass()) {
+      running = false;
+      return 'need-password';
+    }
+    const sources = await getSources();
+    const source = sources.find((s) => !s.readOnly) ?? sources[0];
+    if (!source) return 'error';
+    const deviceDir = `${BACKUP_ROOT}/${prefs.backupDeviceName}`;
+    const month = monthOf(Date.now());
+    await ensureDir(source.name, BACKUP_ROOT);
+    await ensureDir(source.name, deviceDir);
+    await ensureDir(source.name, `${deviceDir}/${month}`);
+
+    let uploaded = 0;
+    let failed = 0;
+    let remaining = picked.length;
+    let resolveDone: () => void = () => {};
+    const done = new Promise<void>((resolve) => {
+      resolveDone = resolve;
+    });
+    const ids = uploadFiles(
+      picked,
+      { source: source.name, dir: `/${deviceDir}/`, overwrite: false, chunkSizeMb: CHUNK_MB },
+      (ok) => {
+        if (ok) uploaded++;
+        else failed++;
+        setBackupState({ uploaded, skipped: 0, failed });
+        if (--remaining === 0) resolveDone();
+      },
+    );
+    for (const id of ids) activeIds.add(id);
+    await done;
+    activeIds.clear();
+    running = false;
+    setBackupState({
+      running: false,
+      lastRunAt: Date.now(),
+      lastError: null,
+      lastOutcome: failed > 0 && uploaded === 0 ? 'error' : 'done',
+    });
+    return failed > 0 && uploaded === 0 ? 'error' : 'done';
+  } catch (e) {
+    running = false;
+    setBackupState({
+      running: false,
+      lastRunAt: Date.now(),
+      lastError: e instanceof Error ? e.message : String(e),
+    });
+    return 'error';
+  }
+}
+
+/** 备份整个指定相簿（相簿页用）。不动自动备份的水位线。 */
+export async function backupAlbumById(albumId: string): Promise<SyncOutcome> {
+  const prefs = getPrefs();
+  if (!prefs.backupDeviceName) return 'disabled';
+  if (running) return 'busy';
+  if (prefs.backupPaused) return 'paused';
+  running = true;
+  setBackupState({ running: true, total: 0, uploaded: 0, skipped: 0, failed: 0, lastError: null });
+  const finish = (outcome: SyncOutcome): SyncOutcome => {
+    running = false;
+    cleanupTemp();
+    setBackupState({ running: false, lastRunAt: Date.now(), lastOutcome: outcome });
+    return outcome;
+  };
+  try {
+    if (!getUploadPass()) {
+      running = false;
+      return 'need-password';
+    }
+    const sources = await getSources();
+    const source = sources.find((s) => !s.readOnly) ?? sources[0];
+    if (!source) return finish('error');
+    const deviceDir = `${BACKUP_ROOT}/${prefs.backupDeviceName}`;
+    await ensureDir(source.name, BACKUP_ROOT);
+    await ensureDir(source.name, deviceDir);
+
+    const album = new Album(albumId);
+    let uploaded = 0;
+    let failed = 0;
+    let scanned = 0;
+    let offset = 0;
+    for (;;) {
+      if (getPrefs().backupPaused) return finish('paused');
+      const page = await new Query()
+        .album(album)
+        .orderBy({ key: AssetField.CREATION_TIME, ascending: true })
+        .limit(PAGE)
+        .offset(offset)
+        .exeForMetadata();
+      if (page.length === 0) break;
+      scanned += page.length;
+      offset += page.length;
+      setBackupState({ total: scanned, uploaded, failed });
+
+      for (const batch of chunk(page, BATCH)) {
+        const files: PickedFile[] = [];
+        for (const meta of batch) {
+          const month = monthOf(meta.creationTime ?? Date.now());
+          const name = meta.filename ?? `${meta.id.split('/').pop() ?? meta.id}.jpg`;
+          const picked = await prepareFile(meta.id, name);
+          if (!picked) {
+            failed++;
+            continue;
+          }
+          await ensureDir(source.name, `${deviceDir}/${month}`);
+          picked.relDir = month;
+          files.push(picked);
+        }
+        if (files.length > 0) {
+          let remaining = files.length;
+          let resolveDone: () => void = () => {};
+          const done = new Promise<void>((resolve) => {
+            resolveDone = resolve;
+          });
+          const ids = uploadFiles(
+            files,
+            { source: source.name, dir: `/${deviceDir}/`, overwrite: false, chunkSizeMb: CHUNK_MB },
+            (ok) => {
+              if (ok) uploaded++;
+              else failed++;
+              setBackupState({ total: scanned, uploaded, failed });
+              if (--remaining === 0) resolveDone();
+            },
+          );
+          for (const id of ids) activeIds.add(id);
+          await done;
+          activeIds.clear();
+          cleanupTemp();
+        }
+      }
+      if (page.length < PAGE) break;
+    }
+    return finish(failed > 0 && uploaded === 0 ? 'error' : 'done');
+  } catch (e) {
+    running = false;
+    setBackupState({
+      running: false,
+      lastRunAt: Date.now(),
+      lastError: e instanceof Error ? e.message : String(e),
+    });
+    return 'error';
   }
 }
 

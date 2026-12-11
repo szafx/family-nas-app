@@ -65,6 +65,9 @@ export async function pickMedia(): Promise<PickedFile[]> {
       allowsMultipleSelection: true,
       quality: 1,
       exif: false,
+      // 尽量保留原图（HEIC 不转码），备份/上传都想要原始文件。
+      preferredAssetRepresentationMode:
+        ImagePicker.UIImagePickerPreferredAssetRepresentationMode.Current,
     }),
   );
   if (result.canceled) return [];

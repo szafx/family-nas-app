@@ -74,6 +74,7 @@ const IOS_SYMBOLS: Record<string, string> = {
   all_inclusive: 'infinity',
   article: 'doc.text',
   calculate: 'function',
+  collections: 'square.grid.2x2',
   cloud_done: 'checkmark.icloud',
   cloud: 'cloud',
   code: 'chevron.left.forwardslash.chevron.right',

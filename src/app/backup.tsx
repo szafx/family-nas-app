@@ -1,10 +1,16 @@
 import * as Device from 'expo-device';
 import { requestPermissionsAsync } from 'expo-media-library';
-import { Stack } from 'expo-router';
+import { router, Stack } from 'expo-router';
 import { type ReactNode, useEffect, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 
-import { backupTargetLabel, statBackupDir, stopBackup, syncPhotos } from '@/backup/photo-sync';
+import {
+  backupPickedFiles,
+  backupTargetLabel,
+  statBackupDir,
+  stopBackup,
+  syncPhotos,
+} from '@/backup/photo-sync';
 import { setBackupTaskEnabled } from '@/backup/background';
 import { useBackupState } from '@/backup/store';
 import { ThemedText } from '@/components/themed-text';
@@ -20,6 +26,7 @@ import { formatDate, formatSize } from '@/lib/files';
 import { errorMessage, showMessage, toast } from '@/lib/notify';
 import { ensureUploadPass, getUploadPass } from '@/lib/upload-auth';
 import { getPrefs, setPrefs, usePrefs } from '@/session/prefs';
+import { pickMedia } from '@/transfers/upload';
 
 /** 目录名里去掉文件系统不认的字符。 */
 function sanitizeName(raw: string): string {
@@ -94,6 +101,21 @@ export default function BackupScreen() {
     } catch (e) {
       showMessage('备份出错', errorMessage(e));
     }
+  }
+
+  async function pickAndBackup() {
+    if (!getPrefs().backupEnabled) {
+      toast('请先启用自动备份（用于确定设备目录）');
+      return;
+    }
+    const picked = await pickMedia();
+    if (picked.length === 0) return;
+    const pass = getUploadPass() ?? (await ensureUploadPass());
+    if (!pass) return;
+    const outcome = await backupPickedFiles(picked);
+    if (outcome === 'done') toast(`已备份 ${picked.length} 个文件`);
+    else if (outcome === 'busy') toast('已有备份在进行');
+    else if (outcome === 'error') toast('备份出错，请重试');
   }
 
   const statusLine = prefs.backupPaused
@@ -182,6 +204,23 @@ export default function BackupScreen() {
               }
             />
           ) : null}
+        </Section>
+
+        <Section title="手动备份">
+          <Row
+            icon="photo_library"
+            title="选择照片备份"
+            subtitle="从系统相册多选照片/视频，备份到网盘"
+            onPress={() => void pickAndBackup()}
+            chevron
+          />
+          <Row
+            icon="collections"
+            title="备份指定相簿"
+            subtitle="按相簿整簿备份"
+            onPress={() => router.push('/backup-albums')}
+            chevron
+          />
         </Section>
 
         <Section title="状态">
