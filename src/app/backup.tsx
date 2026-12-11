@@ -83,10 +83,18 @@ export default function BackupScreen() {
   }
 
   async function runNow() {
-    if (!getPrefs().backupEnabled) {
-      toast('请先启用自动备份');
-      return;
+    // 「立即备份」即用户想备份：自动打开总开关、解除暂停并注册后台任务。
+    const p0 = getPrefs();
+    if (!p0.backupEnabled) {
+      const perm = await requestPermissionsAsync();
+      if (!perm.granted) {
+        showMessage('需要相册权限', '请在系统设置中允许访问相册后再备份。');
+        return;
+      }
+      setPrefs({ backupEnabled: true });
+      void setBackupTaskEnabled(true);
     }
+    if (getPrefs().backupPaused) setPrefs({ backupPaused: false });
     // 上传需要密码：没有就走全局密码弹窗（输入一次后持久保存，后台备份也能用）。
     const pass = getUploadPass() ?? (await ensureUploadPass());
     if (!pass) return;
@@ -97,6 +105,7 @@ export default function BackupScreen() {
         showMessage('没有相册访问权限', '请在系统设置中允许访问相册。');
       else if (outcome === 'no-network') toast('仅 Wi-Fi 模式下才会上传，当前网络不符合');
       else if (outcome === 'busy') toast('备份进行中…');
+      else if (outcome === 'need-password') toast('需要上传密码才能备份');
       else if (outcome === 'error') showMessage('备份出错', state.lastError ?? '');
     } catch (e) {
       showMessage('备份出错', errorMessage(e));
@@ -104,10 +113,7 @@ export default function BackupScreen() {
   }
 
   async function pickAndBackup() {
-    if (!getPrefs().backupEnabled) {
-      toast('请先启用自动备份（用于确定设备目录）');
-      return;
-    }
+    // 手动备份不需要打开自动备份开关（设备目录名会自动初始化）。
     const picked = await pickMedia();
     if (picked.length === 0) return;
     const pass = getUploadPass() ?? (await ensureUploadPass());

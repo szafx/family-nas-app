@@ -1,4 +1,6 @@
+import * as Device from 'expo-device';
 import { File, Paths } from 'expo-file-system';
+import { Platform } from 'react-native';
 import {
   Album,
   Asset,
@@ -36,6 +38,9 @@ const WATERMARK_OVERLAP = 7 * 24 * 3600 * 1000;
 const CHUNK_MB = 10;
 
 let running = false;
+let runningSince = 0;
+/** 超过该时长视为僵死（App 后台被系统冻结导致 Promise 挂起），允许开新一轮。 */
+const STALE_RUN_MS = 30 * 60 * 1000;
 /** 本轮正在上传的 transfer id，用于「停止」时取消。 */
 const activeIds = new Set<string>();
 /** 本轮复制到沙盒缓存的文件，传完/停止后删除。 */
@@ -67,6 +72,20 @@ function cleanupTemp() {
 /** 相簿名 → 文件夹名：去掉文件系统不认的字符。 */
 function sanitizeDirName(raw: string): string {
   return raw.replace(/[\\/:*?"<>|]/g, '').trim() || '未命名相簿';
+}
+
+/**
+ * 确保已有设备名（手动备份不依赖自动备份开关）：没有就用本机名称初始化。
+ * 返回设备目录名。
+ */
+export function ensureBackupDeviceName(): string {
+  const prefs = getPrefs();
+  if (prefs.backupDeviceName) return prefs.backupDeviceName;
+  const fallback = Platform.OS === 'ios' ? 'iPhone' : Device.modelName || 'Android';
+  const raw = Device.deviceName || fallback;
+  const name = raw.replace(/[\/:*?"<>|]/g, '').trim() || '设备';
+  setPrefs({ backupDeviceName: name });
+  return name;
 }
 
 async function ensureDir(source: string, path: string) {
@@ -244,10 +263,12 @@ function finishManual(outcome: SyncOutcome, error?: string): SyncOutcome {
 export async function syncPhotos(opts: { background?: boolean } = {}): Promise<SyncOutcome> {
   const background = opts.background === true;
   const prefs = getPrefs();
-  if (!prefs.backupEnabled || !prefs.backupDeviceName) return 'disabled';
+  if (!prefs.backupEnabled) return 'disabled';
+  ensureBackupDeviceName();
   if (prefs.backupPaused) return 'paused';
-  if (running) return 'busy';
+  if (running && Date.now() - runningSince < STALE_RUN_MS) return 'busy';
   running = true;
+  runningSince = Date.now();
   setBackupState({ running: true, total: 0, uploaded: 0, skipped: 0, failed: 0, lastError: null });
 
   const finish = (outcome: SyncOutcome, error?: string): SyncOutcome => {
@@ -373,9 +394,10 @@ export async function syncPhotos(opts: { background?: boolean } = {}): Promise<S
 /** 上传一批用户手选的文件（选择照片备份）：按归属相簿分目录，查不到归属的进相机胶卷。 */
 export async function backupPickedFiles(picked: PickedFile[]): Promise<SyncOutcome> {
   const prefs = getPrefs();
-  if (!prefs.backupDeviceName) return 'disabled';
-  if (running) return 'busy';
+  ensureBackupDeviceName();
+  if (running && Date.now() - runningSince < STALE_RUN_MS) return 'busy';
   running = true;
+  runningSince = Date.now();
   setBackupState({ running: true, total: picked.length, uploaded: 0, skipped: 0, failed: 0 });
   try {
     if (!getUploadPass()) {
@@ -414,10 +436,11 @@ export async function backupPickedFiles(picked: PickedFile[]): Promise<SyncOutco
 /** 备份整个指定相簿到它的同名文件夹（相簿页用）。不动自动备份的水位线。 */
 export async function backupAlbumById(albumId: string): Promise<SyncOutcome> {
   const prefs = getPrefs();
-  if (!prefs.backupDeviceName) return 'disabled';
-  if (running) return 'busy';
+  ensureBackupDeviceName();
+  if (running && Date.now() - runningSince < STALE_RUN_MS) return 'busy';
   if (prefs.backupPaused) return 'paused';
   running = true;
+  runningSince = Date.now();
   setBackupState({ running: true, total: 0, uploaded: 0, skipped: 0, failed: 0, lastError: null });
   try {
     if (!getUploadPass()) {
