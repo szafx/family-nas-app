@@ -302,6 +302,46 @@ export async function syncPhotos(opts: { background?: boolean } = {}): Promise<S
   }
 }
 
+/** 网盘侧的备份统计（直接数网盘目录里的实际文件，不依赖本地记录）。 */
+export async function statBackupDir(): Promise<{ files: number; bytes: number }> {
+  const prefs = getPrefs();
+  if (!prefs.backupDeviceName) return { files: 0, bytes: 0 };
+  try {
+    const sources = await getSources();
+    const source = sources.find((s) => !s.readOnly) ?? sources[0];
+    if (!source) return { files: 0, bytes: 0 };
+    const deviceDir = `${BACKUP_ROOT}/${prefs.backupDeviceName}`;
+    let files = 0;
+    let bytes = 0;
+    const years = await getListing(source.name, `/${deviceDir}/`);
+    for (const y of years.items) {
+      if (!y.isDir) continue;
+      try {
+        const months = await getListing(source.name, `/${deviceDir}/${y.name}/`);
+        for (const m of months.items) {
+          if (!m.isDir) continue;
+          try {
+            const list = await getListing(source.name, `/${deviceDir}/${y.name}/${m.name}/`);
+            for (const f of list.items) {
+              if (!f.isDir && f.size > 0) {
+                files++;
+                bytes += f.size;
+              }
+            }
+          } catch {
+            // 月目录列不出来就跳过。
+          }
+        }
+      } catch {
+        // 年目录列不出来就跳过。
+      }
+    }
+    return { files, bytes };
+  } catch {
+    return { files: 0, bytes: 0 };
+  }
+}
+
 /** 备份目录的展示路径（设置页/页面用）。 */
 export function backupTargetLabel(): string {
   const name = getPrefs().backupDeviceName;

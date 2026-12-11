@@ -1,10 +1,10 @@
 import * as Device from 'expo-device';
 import { requestPermissionsAsync } from 'expo-media-library';
 import { Stack } from 'expo-router';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 
-import { backupTargetLabel, stopBackup, syncPhotos } from '@/backup/photo-sync';
+import { backupTargetLabel, statBackupDir, stopBackup, syncPhotos } from '@/backup/photo-sync';
 import { setBackupTaskEnabled } from '@/backup/background';
 import { useBackupState } from '@/backup/store';
 import { ThemedText } from '@/components/themed-text';
@@ -16,7 +16,7 @@ import { ToastHost } from '@/components/ui/toast-host';
 import { Radius, Spacing } from '@/constants/theme';
 import { useTabBarPadding } from '@/hooks/use-tab-bar-padding';
 import { useTheme } from '@/hooks/use-theme';
-import { formatDate } from '@/lib/files';
+import { formatDate, formatSize } from '@/lib/files';
 import { errorMessage, showMessage, toast } from '@/lib/notify';
 import { ensureUploadPass, getUploadPass } from '@/lib/upload-auth';
 import { getPrefs, setPrefs, usePrefs } from '@/session/prefs';
@@ -43,6 +43,17 @@ export default function BackupScreen() {
   const state = useBackupState();
   const tabPadBottom = useTabBarPadding();
   const [editingName, setEditingName] = useState(false);
+  // 网盘实际存量（每轮备份结束后/进入页面时刷新，不依赖本地记录）。
+  const [cloudStat, setCloudStat] = useState<{ files: number; bytes: number } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void statBackupDir().then((s) => {
+      if (!cancelled) setCloudStat(s);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [prefs.backupDeviceName, state.lastRunAt]);
 
   async function toggle(next: boolean) {
     if (!next) {
@@ -175,6 +186,15 @@ export default function BackupScreen() {
 
         <Section title="状态">
           <Row icon="schedule" title={statusLine} />
+          <Row
+            icon="cloud_done"
+            title={
+              cloudStat
+                ? `网盘已存 ${cloudStat.files} 个文件 · ${formatSize(cloudStat.bytes)}`
+                : '正在统计网盘存量…'
+            }
+            subtitle="直接统计网盘备份目录里的实际文件"
+          />
           {state.running && state.total > 0 ? (
             <View style={styles.progressWrap}>
               <View style={[styles.progressTrack, { backgroundColor: theme.surfaceSecondary }]}>
