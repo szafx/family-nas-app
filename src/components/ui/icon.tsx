@@ -31,6 +31,7 @@ const IOS_SYMBOLS: Record<string, string> = {
   fast_forward: 'forward',
   files: 'folder',
   fingerprint: 'touchid',
+  folder: 'folder',
   folder_open: 'folder',
   forward_10: 'goforward.10',
   gateway: 'network',

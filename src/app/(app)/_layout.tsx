@@ -35,7 +35,8 @@ export default function AppTabs() {
     if (!getPrefs().backupEnabled) return;
     void setBackupTaskEnabled(true);
     const kick = () => {
-      if (!getPrefs().backupEnabled) return;
+      const p = getPrefs();
+      if (!p.backupEnabled || p.backupPaused) return;
       if (Date.now() - lastForegroundSync < FOREGROUND_SYNC_INTERVAL) return;
       lastForegroundSync = Date.now();
       void syncPhotos({});

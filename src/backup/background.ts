@@ -10,6 +10,7 @@ TaskManager.defineTask(BACKUP_TASK, async () => {
   const outcome = await syncPhotos({ background: true });
   return outcome === 'done' ||
     outcome === 'disabled' ||
+    outcome === 'paused' ||
     outcome === 'busy' ||
     outcome === 'no-permission' ||
     outcome === 'no-network' ||

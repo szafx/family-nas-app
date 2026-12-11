@@ -275,7 +275,11 @@ async function postOnce(
   const task = file.createUploadTask(url(creds.baseUrl), {
     httpMethod: 'POST',
     uploadType: UploadType.BINARY_CONTENT,
-    headers: { ...creds.headers, ...headers, ...(getUploadPass() ? { 'X-Upload-Pass': getUploadPass()! } : {}) },
+    headers: {
+      ...creds.headers,
+      ...headers,
+      ...(getUploadPass() ? { 'X-Upload-Pass': getUploadPass()! } : {}),
+    },
     mimeType: 'application/octet-stream',
   });
   const sub = task.addListener('progress', ({ bytesSent }) => onSent(bytesSent));
@@ -403,7 +407,8 @@ export function uploadFiles(
   files: PickedFile[],
   target: UploadTarget,
   onFinished: (ok: boolean, file: PickedFile) => void,
-) {
+): string[] {
+  const ids: string[] = [];
   for (const picked of files) {
     const dir = picked.relDir ? `${joinPath(target.dir, picked.relDir)}/` : target.dir;
     const id = addTransfer({
@@ -413,6 +418,7 @@ export function uploadFiles(
       target: `${target.source}:${dir}`,
       total: picked.size,
     });
+    ids.push(id);
     const path = joinPath(dir, picked.name);
 
     const job = async () => {
@@ -455,4 +461,5 @@ export function uploadFiles(
     setRestart(id, () => enqueue(job));
     enqueue(job);
   }
+  return ids;
 }

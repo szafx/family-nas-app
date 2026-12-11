@@ -1,4 +1,4 @@
-import { File } from 'expo-file-system';
+import { File, Paths } from 'expo-file-system';
 import {
   Asset,
   AssetField,
@@ -7,12 +7,14 @@ import {
   Query,
   requestPermissionsAsync,
 } from 'expo-media-library';
+import { getAssetInfoAsync } from 'expo-media-library/legacy';
 import * as Network from 'expo-network';
 
 import { createFolder, getListing } from '@/api/resources';
 import { getSources } from '@/api/users';
 import { getUploadPass } from '@/lib/upload-auth';
 import { getPrefs, setPrefs } from '@/session/prefs';
+import { cancelTransfer } from '@/transfers/store';
 import { uploadFiles, type PickedFile } from '@/transfers/upload';
 
 import { getBackupState, setBackupState, type SyncOutcome } from './store';
@@ -27,11 +29,36 @@ const BATCH = 8;
 const BACKGROUND_LIMIT = 40;
 /** 水位线回退窗口：兜住从其他设备迟到的旧照片。 */
 const WATERMARK_OVERLAP = 7 * 24 * 3600 * 1000;
+/** 超过该大小的文件走分块上传（可直接读相册文件路径）；更小的先复制进沙盒。 */
+const CHUNK_MB = 10;
 
 let running = false;
+/** 本轮正在上传的 transfer id，用于「停止」时取消。 */
+const activeIds = new Set<string>();
+/** 本轮复制到沙盒缓存的文件，传完/停止后删除。 */
+const tempFiles = new Set<File>();
 
 export function isBackupRunning() {
   return running;
+}
+
+/** 停止本轮备份：立刻取消正在上传的文件，并暂停后续轮次直到用户恢复。 */
+export function stopBackup() {
+  setPrefs({ backupPaused: true });
+  for (const id of activeIds) cancelTransfer(id);
+  activeIds.clear();
+  cleanupTemp();
+}
+
+function cleanupTemp() {
+  for (const f of tempFiles) {
+    try {
+      f.delete();
+    } catch {
+      // 已删或不存在。
+    }
+  }
+  tempFiles.clear();
 }
 
 async function ensureDir(source: string, path: string) {
@@ -73,6 +100,55 @@ async function scanAssets(
   return out.slice(0, limit);
 }
 
+/**
+ * 取资产的可上传文件。相册文件（/var/mobile/Media/…）对分块上传可直接读取；
+ * 但小文件走的原生普通上传任务对相册路径会发出空 body（实测 0 字节），
+ * 所以小文件先复制进 App 沙盒缓存再传，传完删除。
+ * 返回 null 表示内容不可读（iCloud-only 等），跳过不上传。
+ */
+async function prepareFile(id: string, name: string): Promise<PickedFile | null> {
+  let uri: string | null = null;
+  try {
+    uri = await new Asset(id).getUri();
+  } catch {
+    uri = null;
+  }
+  // legacy 导出的 localUri 作为兜底（新 API 拿不到时）。
+  if (!uri) {
+    try {
+      const info = await getAssetInfoAsync(id, { shouldDownloadFromNetwork: false });
+      uri = info?.localUri ?? null;
+    } catch {
+      uri = null;
+    }
+  }
+  if (!uri) return null;
+
+  const src = new File(uri);
+  const size = src.size ?? 0;
+  if (size <= 0) return null;
+
+  let uploadUri = uri;
+  let uploadSize = size;
+  if (size <= CHUNK_MB * 1024 * 1024) {
+    // 小文件：复制进沙盒，普通上传任务才能读到内容。
+    try {
+      const safe = name.replace(/[^\w.\-]/g, '_');
+      const dest = new File(Paths.cache, `photo-backup-${id.slice(-8)}-${safe}`);
+      if (dest.exists) dest.delete();
+      src.copy(dest);
+      const copied = dest.size ?? 0;
+      if (copied <= 0) throw new Error('empty copy');
+      tempFiles.add(dest);
+      uploadUri = dest.uri;
+      uploadSize = copied;
+    } catch {
+      return null;
+    }
+  }
+  return { uri: uploadUri, name, size: uploadSize, mimeType: null };
+}
+
 function chunk<T>(items: T[], size: number): T[][] {
   const chunks: T[][] = [];
   for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size));
@@ -81,18 +157,20 @@ function chunk<T>(items: T[], size: number): T[][] {
 
 /**
  * 同步一轮相册到网盘。`background` 为 true 时按后台限额处理，且绝不请求交互
- * （缺上传密码直接放弃本轮，等前台补）。
+ * （缺上传密码直接放弃本轮，等前台补）。用户暂停（backupPaused）时同样跳过。
  */
 export async function syncPhotos(opts: { background?: boolean } = {}): Promise<SyncOutcome> {
   const background = opts.background === true;
   const prefs = getPrefs();
   if (!prefs.backupEnabled || !prefs.backupDeviceName) return 'disabled';
+  if (prefs.backupPaused) return 'paused';
   if (running) return 'busy';
   running = true;
   setBackupState({ running: true, total: 0, uploaded: 0, skipped: 0, failed: 0, lastError: null });
 
   const finish = (outcome: SyncOutcome, error?: string): SyncOutcome => {
     running = false;
+    cleanupTemp();
     setBackupState({
       running: false,
       lastRunAt: Date.now(),
@@ -127,19 +205,21 @@ export async function syncPhotos(opts: { background?: boolean } = {}): Promise<S
     const assets = await scanAssets(since, prefs.backupIncludeVideos, limit);
     setBackupState({ total: assets.length });
 
-    // 每个月目录只列一次，缓存已备份文件名。
-    const monthNames = new Map<string, Set<string>>();
-    const namesOf = async (month: string): Promise<Set<string>> => {
-      let names = monthNames.get(month);
+    // 每个月目录只列一次，缓存「已备份文件名 → 大小」（0 字节的视为未备份）。
+    const monthBackedUp = new Map<string, Map<string, number>>();
+    const namesOf = async (month: string): Promise<Map<string, number>> => {
+      let names = monthBackedUp.get(month);
       if (!names) {
-        names = new Set();
+        names = new Map();
         try {
           const listing = await getListing(source.name, `/${deviceDir}/${month}/`);
-          for (const item of listing.items) names.add(item.name);
+          for (const item of listing.items) {
+            if (!item.isDir && item.size > 0) names.set(item.name, item.size);
+          }
         } catch {
           // 目录还不存在。
         }
-        monthNames.set(month, names);
+        monthBackedUp.set(month, names);
       }
       return names;
     };
@@ -150,6 +230,7 @@ export async function syncPhotos(opts: { background?: boolean } = {}): Promise<S
     let watermark = prefs.backupWatermark;
 
     for (const batch of chunk(assets, BATCH)) {
+      if (getPrefs().backupPaused) return finish('paused');
       const files: PickedFile[] = [];
       for (const meta of batch) {
         const ts = meta.creationTime ?? Date.now();
@@ -160,51 +241,50 @@ export async function syncPhotos(opts: { background?: boolean } = {}): Promise<S
           skipped++;
           continue;
         }
-        let uri: string;
+        // iCloud-only 的照片默认跳过（本地无文件，取 URI 会触发下载）。
+        // getIsInCloud 仅 iOS 有实现，Android 抛异常按「本地」处理。
+        let inCloud = false;
         try {
-          const asset = new Asset(meta.id);
-          // iCloud-only 的照片默认跳过（本地无文件，取 URI 会触发下载）。
-          // getIsInCloud 仅 iOS 有实现，Android 抛异常按"本地"处理。
-          let inCloud = false;
-          try {
-            inCloud = await asset.getIsInCloud();
-          } catch {
-            inCloud = false;
-          }
-          if (!prefs.backupIncludeICloud && inCloud) {
-            skipped++;
-            continue;
-          }
-          uri = await asset.getUri();
+          inCloud = await new Asset(meta.id).getIsInCloud();
         } catch {
+          inCloud = false;
+        }
+        if (!prefs.backupIncludeICloud && inCloud) {
+          skipped++;
+          continue;
+        }
+        const picked = await prepareFile(meta.id, name);
+        if (!picked) {
           failed++;
           continue;
         }
         await ensureDir(source.name, `${deviceDir}/${month}`);
-        files.push({
-          uri,
-          name,
-          size: new File(uri).size ?? 0,
-          mimeType: null,
-          relDir: month,
-        });
-        names.add(name);
+        picked.relDir = month;
+        files.push(picked);
+        names.set(name, picked.size);
       }
 
       if (files.length > 0) {
-        await new Promise<void>((resolve) => {
-          let pending = files.length;
-          uploadFiles(
-            files,
-            { source: source.name, dir: `/${deviceDir}/`, overwrite: false, chunkSizeMb: 10 },
-            (ok) => {
-              if (ok) uploaded++;
-              else failed++;
-              setBackupState({ uploaded, skipped, failed });
-              if (--pending === 0) resolve();
-            },
-          );
+        activeIds.clear();
+        let remaining = files.length;
+        let markDone: () => void = () => {};
+        const allSettled = new Promise<void>((resolve) => {
+          markDone = resolve;
         });
+        const ids = uploadFiles(
+          files,
+          { source: source.name, dir: `/${deviceDir}/`, overwrite: false, chunkSizeMb: CHUNK_MB },
+          (ok) => {
+            if (ok) uploaded++;
+            else failed++;
+            setBackupState({ uploaded, skipped, failed });
+            if (--remaining === 0) markDone();
+          },
+        );
+        for (const id of ids) activeIds.add(id);
+        await allSettled;
+        activeIds.clear();
+        cleanupTemp();
       }
 
       const maxTs = Math.max(...batch.map((m) => m.creationTime ?? 0));

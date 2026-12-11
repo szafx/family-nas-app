@@ -2,7 +2,14 @@ import { useSyncExternalStore } from 'react';
 
 /** 相册备份的运行状态（内存态，界面订阅用；持久信息在 prefs）。 */
 export type SyncOutcome =
-  'done' | 'disabled' | 'busy' | 'no-permission' | 'no-network' | 'need-password' | 'error';
+  | 'done'
+  | 'disabled'
+  | 'busy'
+  | 'paused'
+  | 'no-permission'
+  | 'no-network'
+  | 'need-password'
+  | 'error';
 
 export type BackupState = {
   running: boolean;

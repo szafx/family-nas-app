@@ -23,6 +23,8 @@ export type Prefs = {
   backupIncludeICloud: boolean;
   /** 已备份到的最新 creationTime（ms）；下次从这里回退几天增量扫描。 */
   backupWatermark: number;
+  /** 用户手动暂停了备份（停止按钮）；恢复前不再自动触发。 */
+  backupPaused: boolean;
 };
 
 const DEFAULT_PREFS: Prefs = {
@@ -38,6 +40,7 @@ const DEFAULT_PREFS: Prefs = {
   backupWifiOnly: true,
   backupIncludeICloud: false,
   backupWatermark: 0,
+  backupPaused: false,
 };
 
 let prefs: Prefs = { ...DEFAULT_PREFS, ...readJson<Partial<Prefs>>(StorageKeys.prefs) };

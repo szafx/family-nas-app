@@ -4,7 +4,7 @@ import { Stack } from 'expo-router';
 import { type ReactNode, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 
-import { backupTargetLabel, syncPhotos } from '@/backup/photo-sync';
+import { backupTargetLabel, stopBackup, syncPhotos } from '@/backup/photo-sync';
 import { setBackupTaskEnabled } from '@/backup/background';
 import { useBackupState } from '@/backup/store';
 import { ThemedText } from '@/components/themed-text';
@@ -28,6 +28,7 @@ function sanitizeName(raw: string): string {
 
 const OUTCOME_TEXT: Record<string, string> = {
   done: '备份完成',
+  paused: '已暂停',
   disabled: '备份未启用',
   busy: '已有备份在进行',
   'no-permission': '没有相册访问权限',
@@ -84,17 +85,19 @@ export default function BackupScreen() {
     }
   }
 
-  const statusLine = state.running
-    ? state.total > 0
-      ? `上传中 ${state.uploaded}/${state.total}，跳过 ${state.skipped}，失败 ${state.failed}`
-      : '正在扫描相册…'
-    : state.lastRunAt
-      ? `上次备份：${formatDate(new Date(state.lastRunAt).toISOString())}${state.lastOutcome && state.lastOutcome !== 'done' ? `（${OUTCOME_TEXT[state.lastOutcome] ?? state.lastOutcome}）` : ''}`
-      : '尚未备份过';
+  const statusLine = prefs.backupPaused
+    ? '已暂停，点「继续备份」恢复'
+    : state.running
+      ? state.total > 0
+        ? `上传中 ${state.uploaded + state.skipped + state.failed}/${state.total}（跳过 ${state.skipped}，失败 ${state.failed}）`
+        : '正在扫描相册…'
+      : state.lastRunAt
+        ? `上次备份：${formatDate(new Date(state.lastRunAt).toISOString())}${state.lastOutcome && state.lastOutcome !== 'done' ? `（${OUTCOME_TEXT[state.lastOutcome] ?? state.lastOutcome}）` : ''}`
+        : '尚未备份过';
 
   return (
     <ThemedView style={[styles.flex, { paddingBottom: tabPadBottom }]}>
-      <Stack.Screen options={{ title: '相册备份' }} />
+      <Stack.Screen options={{ title: '相册备份', headerBackTitle: '设置' }} />
       <ScrollView contentContainerStyle={styles.body}>
         <View style={[styles.card, { backgroundColor: theme.surfacePrimary }]}>
           <View style={styles.hintRow}>
@@ -190,11 +193,20 @@ export default function BackupScreen() {
         </Section>
 
         <View style={styles.actions}>
-          <Button
-            title={state.running ? '备份中…' : '立即备份'}
-            icon="backup"
-            onPress={() => void runNow()}
-          />
+          {state.running ? (
+            <Button title="停止备份" icon="pause" variant="secondary" onPress={stopBackup} />
+          ) : prefs.backupPaused ? (
+            <Button
+              title="继续备份"
+              icon="backup"
+              onPress={() => {
+                setPrefs({ backupPaused: false });
+                void runNow();
+              }}
+            />
+          ) : (
+            <Button title="立即备份" icon="backup" onPress={() => void runNow()} />
+          )}
         </View>
       </ScrollView>
 
