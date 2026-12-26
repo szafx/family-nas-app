@@ -107,8 +107,16 @@ export function ActionSheet({
                   accessibilityState={{ checked: action.checked }}
                   onPress={() => {
                     if (Platform.OS === 'ios') {
-                      pending.current = { id: action.id, select: onSelect };
+                      const p = { id: action.id, select: onSelect };
+                      pending.current = p;
                       onClose();
+                      // 兜底：极端情况下 onDismiss 没回调时也别把动作丢了。
+                      setTimeout(() => {
+                        if (pending.current === p) {
+                          pending.current = null;
+                          p.select(p.id);
+                        }
+                      }, 1200);
                     } else {
                       onClose();
                       onSelect(action.id);
