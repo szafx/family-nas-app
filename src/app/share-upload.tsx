@@ -32,12 +32,22 @@ export default function ShareUploadScreen() {
     started.current = true;
     void (async () => {
       try {
-        const raw = typeof params.url === 'string' ? params.url : '';
-        if (!/^file:/i.test(raw)) throw new Error('没有收到要上传的文件');
-        const name = decodeURIComponent(raw.split('/').pop() || '共享文件');
+        const rawParam = typeof params.url === 'string' ? params.url : '';
+        // expo-router 把 query 参数解码成了 unicode；而 expo File 的原生上传要求合法的
+        // percent-encoded URL（用未编码的中文路径上传会读出 0 字节），逐段编码回去。
+        let decodedParam = rawParam;
+        try {
+          decodedParam = decodeURIComponent(rawParam);
+        } catch {
+          // 已解码的字符串原样使用。
+        }
+        const schemeMatch = /^(file:\/\/)(.*)$/i.exec(decodedParam);
+        if (!schemeMatch) throw new Error('没有收到要上传的文件');
+        const uri = schemeMatch[1] + schemeMatch[2].split('/').map(encodeURIComponent).join('/');
+        const name = decodeURIComponent(uri.split('/').pop() || '共享文件');
         let size = 0;
         try {
-          size = new File(raw).size ?? 0;
+          size = new File(uri).size ?? 0;
         } catch {
           // 拿不到大小就按 0 交给上传（服务端仍会落盘）。
         }
@@ -57,7 +67,7 @@ export default function ShareUploadScreen() {
 
         const ok = await new Promise<boolean>((resolve) => {
           uploadFiles(
-            [{ uri: raw, name, size, mimeType: null }],
+            [{ uri, name, size, mimeType: null }],
             { source: source.name, dir: '/', overwrite: false, chunkSizeMb: 10 },
             (succeeded) => resolve(succeeded),
           );
@@ -66,7 +76,7 @@ export default function ShareUploadScreen() {
 
         // 传完把系统放进 Documents/Inbox 的副本删掉。
         try {
-          new File(raw).delete();
+          new File(uri).delete();
         } catch {
           // 删不掉不影响上传结果。
         }
