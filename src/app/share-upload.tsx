@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
-import { File } from 'expo-file-system';
+import { File, Paths } from 'expo-file-system';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 
 import { getSources } from '@/api/users';
@@ -20,19 +20,23 @@ import { uploadFiles } from '@/transfers/upload';
  * 入口 URL 由 +native-intent.ts 重定向成 /share-upload?url=<file URL>。
  */
 export default function ShareUploadScreen() {
-  const params = useLocalSearchParams<{ url?: string }>();
+  const params = useLocalSearchParams<{ url?: string; n?: string }>();
   const theme = useTheme();
   const queryClient = useQueryClient();
   const [message, setMessage] = useState('正在准备上传…');
   const [failed, setFailed] = useState(false);
-  const started = useRef(false);
 
   useEffect(() => {
-    if (started.current) return;
-    started.current = true;
+    const rawParam = typeof params.url === 'string' ? params.url : '';
+    if (!rawParam) return;
+    let cancelled = false;
+
     void (async () => {
+      setFailed(false);
+      setMessage('正在准备上传…');
+      let cacheCopy: File | null = null;
+      let uri = '';
       try {
-        const rawParam = typeof params.url === 'string' ? params.url : '';
         // expo-router 把 query 参数解码成了 unicode；而 expo File 的原生上传要求合法的
         // percent-encoded URL（用未编码的中文路径上传会读出 0 字节），逐段编码回去。
         let decodedParam = rawParam;
@@ -43,15 +47,35 @@ export default function ShareUploadScreen() {
         }
         const schemeMatch = /^(file:\/\/)(.*)$/i.exec(decodedParam);
         if (!schemeMatch) throw new Error('没有收到要上传的文件');
-        const uri = schemeMatch[1] + schemeMatch[2].split('/').map(encodeURIComponent).join('/');
+        uri = schemeMatch[1] + schemeMatch[2].split('/').map(encodeURIComponent).join('/');
         const name = decodeURIComponent(uri.split('/').pop() || '共享文件');
+
+        // iOS 对 Documents/Inbox 里的文件做原生上传会发出空 body（实测 0 字节；同一个
+        // 文件放 Library/Caches 或 Documents 根都正常）→ 先复制进缓存目录再上传。
+        let uploadUri = uri;
+        try {
+          const src = new File(uri);
+          const dest = new File(
+            Paths.cache,
+            `share-upload-${Date.now()}-${name.replace(/[^\w.\-]/g, '_')}`,
+          );
+          if (dest.exists) dest.delete();
+          src.copy(dest);
+          cacheCopy = dest;
+          uploadUri = dest.uri;
+        } catch {
+          // 复制失败就按原路径试一次。
+        }
+
         let size = 0;
         try {
-          size = new File(uri).size ?? 0;
+          size = new File(uploadUri).size ?? 0;
         } catch {
-          // 拿不到大小就按 0 交给上传（服务端仍会落盘）。
+          // 拿不到大小就按 0 交给上传。
         }
-        setMessage(`${name}\n${size > 0 ? `${formatSize(size)} · ` : ''}正在上传到网盘…`);
+        if (!cancelled) {
+          setMessage(`${name}\n${size > 0 ? `${formatSize(size)} · ` : ''}正在上传到网盘…`);
+        }
 
         // 上传需要密码：没存过就走全局密码弹窗（输一次后持久保存）。
         const pass = getUploadPass() ?? (await ensureUploadPass());
@@ -67,30 +91,46 @@ export default function ShareUploadScreen() {
 
         const ok = await new Promise<boolean>((resolve) => {
           uploadFiles(
-            [{ uri, name, size, mimeType: null }],
+            [{ uri: uploadUri, name, size, mimeType: null }],
             { source: source.name, dir: '/', overwrite: false, chunkSizeMb: 10 },
             (succeeded) => resolve(succeeded),
           );
         });
         if (!ok) throw new Error('上传失败，请到传输列表查看详情');
 
-        // 传完把系统放进 Documents/Inbox 的副本删掉。
+        // 传完把系统放进 Documents/Inbox 的副本和缓存副本删掉。
         try {
           new File(uri).delete();
         } catch {
           // 删不掉不影响上传结果。
         }
+        try {
+          cacheCopy?.delete();
+        } catch {
+          // 同上。
+        }
         void queryClient.invalidateQueries({ queryKey: ['listing'] });
         toast(`已上传到网盘：${name}`);
         router.replace({ pathname: '/files/[source]', params: { source: source.name } });
       } catch (e) {
-        setFailed(true);
-        setMessage(e instanceof Error ? e.message : String(e));
+        try {
+          cacheCopy?.delete();
+        } catch {
+          // ignore
+        }
+        if (!cancelled) {
+          setFailed(true);
+          setMessage(e instanceof Error ? e.message : String(e));
+        }
       }
     })();
-    // 只跑一次：url 参数在本次页面生命周期内不变。
+
+    return () => {
+      cancelled = true;
+    };
+    // 每次新的分享链接（url 参数 + 时间戳 n 变化）重新跑一遍上传。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [params.url, params.n]);
 
   return (
     <ThemedView style={styles.flex}>
