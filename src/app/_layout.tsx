@@ -99,6 +99,8 @@ function RootStack() {
             options={{ presentation: 'fullScreenModal', animation: 'fade', title: '' }}
           />
           <Stack.Screen name="pdf" options={{ title: '' }} />
+          {/* 「用家庭网盘打开」送进来文件的自动上传页（+native-intent 重定向入口） */}
+          <Stack.Screen name="share-upload" options={{ title: '上传到网盘' }} />
         </Stack.Protected>
       </Stack>
     </ThemeProvider>

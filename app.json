@@ -2,7 +2,7 @@
   "expo": {
     "name": "家庭网盘",
     "slug": "filebrowser-app",
-    "version": "1.11.2",
+    "version": "1.12.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "filebrowserapp",
@@ -25,7 +25,7 @@
         "android.permission.WRITE_EXTERNAL_STORAGE",
         "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
       ],
-      "versionCode": 24
+      "versionCode": 25
     },
     "plugins": [
       "expo-router",
@@ -110,14 +110,22 @@
     "owner": "sprytnyks-team",
     "ios": {
       "bundleIdentifier": "dev.sprytnyk.filebrowser",
-      "buildNumber": "24",
+      "buildNumber": "25",
       "supportsTablet": true,
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "NSLocalNetworkUsageDescription": "用于访问家里的家庭网盘服务器",
         "NSAppTransportSecurity": {
           "NSAllowsArbitraryLoads": true
-        }
+        },
+        "CFBundleDocumentTypes": [
+          {
+            "CFBundleTypeName": "Any File",
+            "CFBundleTypeRole": "Viewer",
+            "LSHandlerRank": "Alternate",
+            "LSItemContentTypes": ["public.item"]
+          }
+        ]
       }
     }
   }
