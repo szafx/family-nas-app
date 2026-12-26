@@ -1,5 +1,5 @@
-import { type ReactNode, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { type ReactNode, useRef, useState } from 'react';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ThemedText } from '@/components/themed-text';
@@ -45,6 +45,10 @@ export function ActionSheet({
 }: ActionSheetProps) {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
+  // iOS：点选项后先收起模态，等 Modal 完全 dismiss（onDismiss）再执行动作。
+  // 若在 Modal 的关闭过渡还没开始时立刻 present 系统 UI（文件选择器、相册选择器等），
+  // UIKit 会卡在半关闭状态——留下一个空白全屏 ModalHost 吃掉所有触摸，界面"卡死"。
+  const pending = useRef<{ id: string; select: (id: string) => void } | null>(null);
 
   return (
     <Modal
@@ -53,7 +57,12 @@ export function ActionSheet({
       animationType="slide"
       onRequestClose={onClose}
       statusBarTranslucent
-      navigationBarTranslucent>
+      navigationBarTranslucent
+      onDismiss={() => {
+        const p = pending.current;
+        pending.current = null;
+        if (p) p.select(p.id);
+      }}>
       <Pressable
         style={[styles.backdrop, { backgroundColor: theme.overlay }]}
         onPress={onClose}
@@ -97,8 +106,13 @@ export function ActionSheet({
                   accessibilityRole="menuitem"
                   accessibilityState={{ checked: action.checked }}
                   onPress={() => {
-                    onClose();
-                    onSelect(action.id);
+                    if (Platform.OS === 'ios') {
+                      pending.current = { id: action.id, select: onSelect };
+                      onClose();
+                    } else {
+                      onClose();
+                      onSelect(action.id);
+                    }
                   }}
                   style={({ pressed }) => [
                     styles.row,
