@@ -1,4 +1,5 @@
 import { Directory, DownloadTask, File, Paths, type DownloadProgress } from 'expo-file-system';
+import { Platform } from 'react-native';
 
 import { ApiError, GatewayError, getBaseUrl, NetworkError, request } from '@/api/client';
 import { archiveUrl, rawUrl } from '@/api/resources';
@@ -153,6 +154,11 @@ async function fetchToCache(
         if (totalBytes > 0) total = totalBytes;
         updateTransfer(id, { loaded: bytesWritten, total });
       },
+      // iOS 的默认「后台」会话把下载的临时文件放在 nsurlsessiond 自己的目录里，App 只能读、
+      // 无权把它 move 进自己的缓存目录（EACCES: you don't have permission to access …），
+      // 每次都在 100% 时失败并进入重试循环。iOS 改用前台会话（临时文件落在 App 自己的 tmp，
+      // move 正常）。Android 不用这个字段。
+      ...(Platform.OS === 'ios' ? { sessionType: 'foreground' as const } : null),
     };
     const task =
       offset > 0
