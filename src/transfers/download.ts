@@ -87,7 +87,11 @@ function scratchDir(id: string): Directory {
 
 /** `name`, or "name (1).ext", "name (2).ext", … if the folder already has it. */
 function freeName(dir: Directory, name: string): string {
-  const taken = new Set(dir.list().map((entry) => entry.name));
+  // Android SAF 的 list() 条目名只是 URI 尾段（编码过的文档 ID），不是显示名；info().files
+  // 才是与 list() 同序的真实文件名（iOS 普通目录没有这个字段，退回 entry.name 也对）。
+  const entries = dir.list();
+  const display = dir.info().files;
+  const taken = new Set(entries.map((entry, i) => display?.[i] ?? entry.name));
   if (!taken.has(name)) return name;
   const dot = name.lastIndexOf('.');
   const [stem, ext] = dot > 0 ? [name.slice(0, dot), name.slice(dot)] : [name, ''];
