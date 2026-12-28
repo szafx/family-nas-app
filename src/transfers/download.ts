@@ -1,4 +1,11 @@
-import { Directory, DownloadTask, File, Paths, type DownloadProgress } from 'expo-file-system';
+import {
+  Directory,
+  DownloadTask,
+  File,
+  Paths,
+  type DownloadPauseState,
+  type DownloadProgress,
+} from 'expo-file-system';
 import { Platform } from 'react-native';
 
 import { ApiError, GatewayError, getBaseUrl, NetworkError, request } from '@/api/client';
@@ -147,13 +154,17 @@ function ifRangeDate(modified: string): string | null {
   return Number.isNaN(ms) ? null : new Date(ms).toUTCString();
 }
 
+/** Resume data kept by a native pause (Android: 字节 offset；iOS: URLSession 的 base64 blob). */
+const pauseStates = new Map<string, DownloadPauseState>();
+
 /**
  * Streams a URL into the app cache with progress; null when paused or cancelled. Network and
  * gateway failures are retried a few times, like upload chunks; the delays start over whenever an
  * attempt got further than any before, so a big file on a flaky link keeps going.
  *
  * With `ifRange` (single files), a retry resumes from the bytes already in the cache, also
- * those left by an earlier failed, paused or cancelled run of this transfer. The server's
+ * those left by an earlier failed run of this transfer, and a pause keeps the native task's
+ * resume data (whatever the platform needs to continue) for the next run. The server's
  * ServeContent honours Range, and If-Range makes it send the whole file instead if it changed
  * since the listing (the native task then starts over). Zips always start over: a Range
  * request makes the server build a fresh archive to a temp file before sending anything.
@@ -191,17 +202,48 @@ async function fetchToCache(
       // move 正常）。Android 不用这个字段。
       ...(Platform.OS === 'ios' ? { sessionType: 'foreground' as const } : null),
     };
-    const task =
-      offset > 0
-        ? DownloadTask.fromSavable(
-            { url, fileUri: dest.uri, isDirectory: false, resumeData: String(offset) },
-            options,
-          )
-        : File.createDownloadTask(url, dest, options);
+    // 暂停时原生保存的续传数据最优先（iOS 是 URLSession blob，Android 是字节 offset）；
+    // 其次用 cache 里已有的字节续传（Android 的 Range 续传，重试路径）。
+    const saved = pauseStates.get(id);
+    pauseStates.delete(id);
+    const resumable =
+      saved ??
+      (offset > 0
+        ? { url, fileUri: dest.uri, isDirectory: false, resumeData: String(offset) }
+        : null);
+    const task = resumable
+      ? DownloadTask.fromSavable(resumable, options)
+      : File.createDownloadTask(url, dest, options);
     // Start from the resumed bytes, so a Retry doesn't count them toward the rate.
-    updateTransfer(id, { status: 'active', loaded: offset, cancel: () => task.cancel() });
+    updateTransfer(id, {
+      status: 'active',
+      loaded: saved ? (getTransfer(id)?.loaded ?? offset) : offset,
+      cancel: () => task.cancel(),
+      // zip（ifRange=null）不搞原生暂停：服务端按 Range 会重新打包，直接 cancel 从头下。
+      ...(ifRange
+        ? {
+            pause: () => {
+              // Only an in-flight task can pause; one between attempts is stopped by isStopped.
+              if (task.state === 'active') task.pause();
+            },
+          }
+        : {}),
+    });
     try {
-      return await (offset > 0 ? task.resumeAsync() : task.downloadAsync());
+      const file = await (resumable ? task.resumeAsync() : task.downloadAsync());
+      if (file === null) {
+        // 原生暂停完成（暂停时 promise resolve null）：保存可续传状态供 resume 使用。
+        if (getTransfer(id)?.status === 'paused' && task.state === 'paused') {
+          try {
+            const state = task.savable();
+            if (state.resumeData) pauseStates.set(id, state);
+          } catch {
+            // 没得续传就退回「从 cache 已有字节续传，或重新下」。
+          }
+        }
+        return null;
+      }
+      return file;
     } catch (e) {
       if (stopped()) return null;
       const error = downloadError(e);
@@ -278,6 +320,7 @@ export async function downloadItems(items: FileItem[]): Promise<void> {
       // Resume; discard drops it when the transfer is cleared from the list. A run that was
       // already replaced (paused and resumed) leaves the cache to the newer run.
       const t = getTransfer(id);
+      if (t?.status !== 'paused') pauseStates.delete(id);
       const keep =
         ifRange && (t?.runId !== runId || t?.status === 'error' || t?.status === 'paused');
       if (!keep) deleteScratch(id);
@@ -292,7 +335,12 @@ export async function downloadItems(items: FileItem[]): Promise<void> {
       await job(runId);
     });
   };
-  updateTransfer(id, { discard: () => deleteScratch(id) });
+  updateTransfer(id, {
+    discard: () => {
+      pauseStates.delete(id);
+      deleteScratch(id);
+    },
+  });
   setRestart(id, start);
   start();
   announceTransfers(1);

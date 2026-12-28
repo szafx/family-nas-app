@@ -37,6 +37,8 @@ type Internal = Transfer & {
   /** What it added to its batch's settled totals when it finished. */
   settled?: { loaded: number; total: number };
   cancel?: () => void;
+  /** Pauses the current native task with resumable state (downloads); cancel() is the fallback. */
+  pause?: () => void;
   restart?: () => void;
   /** Drops what it keeps for a retry (a partial download) once it leaves the list. */
   discard?: () => void;
@@ -226,9 +228,11 @@ export function cancelTransfer(id: string) {
 export function pauseTransfer(id: string) {
   const t = getTransfer(id);
   if (!t || !isRunning(t) || !t.restart) return;
+  const pause = t.pause;
   const cancel = t.cancel;
-  updateTransfer(id, { status: 'paused', cancel: undefined, rate: undefined });
-  cancel?.();
+  updateTransfer(id, { status: 'paused', cancel: undefined, pause: undefined, rate: undefined });
+  if (pause) pause();
+  else cancel?.();
 }
 
 /** Re-queues a paused transfer; its job picks up from the bytes or chunks it left off at. */
