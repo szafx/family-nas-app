@@ -17,7 +17,10 @@ import {
   batchProgress,
   cancelTransfer,
   clearFinished,
+  isPaused,
   isRunning,
+  pauseTransfer,
+  resumeTransfer,
   retryTransfer,
   type Transfer,
   useTransfers,
@@ -28,12 +31,14 @@ export default function TransfersScreen() {
   const transfers = useTransfers();
   const tabPadBottom = useTabBarPadding();
   const running = transfers.filter(isRunning);
+  const paused = transfers.filter(isPaused);
   // Newest first; finished ones by when they ended.
   const finished = transfers
-    .filter((x) => !isRunning(x))
+    .filter((x) => !isRunning(x) && !isPaused(x))
     .sort((a, b) => (b.finishedAt ?? 0) - (a.finishedAt ?? 0));
   const sections = [
     { key: 'running', title: t('mobile.inProgress'), data: [...running].reverse() },
+    { key: 'paused', title: t('mobile.paused'), data: paused },
     { key: 'finished', title: t('mobile.finished'), data: finished },
   ].filter((s) => s.data.length > 0);
 
@@ -166,6 +171,9 @@ function TransferRow({ transfer }: { transfer: Transfer }) {
   const theme = useTheme();
   const { status, loaded, total, rate } = transfer;
   const running = isRunning(transfer);
+  const paused = isPaused(transfer);
+  // Running and paused rows share one layout: progress bar, amount line, speed line.
+  const live = running || paused;
   const upload = transfer.kind === 'upload';
 
   // Name the server the remote side is on; follows renames while the server is still known.
@@ -196,6 +204,13 @@ function TransferRow({ transfer }: { transfer: Transfer }) {
         .join(' · ');
       break;
     }
+    case 'paused': {
+      detail =
+        total > 0
+          ? `${t('mobile.paused')} · ${Math.floor((loaded / total) * 100)}% · ${formatSize(loaded)} / ${formatSize(total)}`
+          : `${t('mobile.paused')} · ${formatSize(loaded)}`;
+      break;
+    }
     case 'done': {
       const took =
         transfer.startedAt && transfer.finishedAt ? transfer.finishedAt - transfer.startedAt : null;
@@ -218,12 +233,12 @@ function TransferRow({ transfer }: { transfer: Transfer }) {
       break;
   }
 
-  // Uploads are green and downloads blue, unless the transfer failed or was cancelled.
+  // Uploads are green and downloads blue, unless the transfer failed, was paused or cancelled.
   const direction = upload ? theme.upload : theme.download;
   const [tint, tintBackground] =
     status === 'error'
       ? [theme.danger, theme.errorBackground]
-      : status === 'cancelled'
+      : status === 'cancelled' || paused
         ? [theme.textSecondary, theme.surfaceSecondary]
         : [direction, upload ? theme.uploadBackground : theme.downloadBackground];
 
@@ -268,10 +283,13 @@ function TransferRow({ transfer }: { transfer: Transfer }) {
           </ThemedText>
         </View>
         {/* Queued rows reserve the bar too, so starting doesn't change the row height. */}
-        {running ? (
-          <ProgressBar fraction={total > 0 ? loaded / total : 0} color={direction} />
+        {live ? (
+          <ProgressBar
+            fraction={total > 0 ? loaded / total : 0}
+            color={paused ? theme.textSecondary : direction}
+          />
         ) : null}
-        {running ? (
+        {live ? (
           <>
             <StatLine left={detail} />
             <StatLine left={speed} />
@@ -285,22 +303,47 @@ function TransferRow({ transfer }: { transfer: Transfer }) {
           </ThemedText>
         )}
       </View>
-      {running ? (
-        <HeaderButton
-          icon="close"
-          label={t('general.cancel')}
-          onPress={() => cancelTransfer(transfer.id)}
-        />
-      ) : (status === 'error' || status === 'cancelled') && transfer.retryable ? (
-        <HeaderButton
-          icon="refresh"
-          label={t('general.retry')}
-          color={theme.primary}
-          onPress={() => retryTransfer(transfer.id)}
-        />
-      ) : status === 'done' ? (
-        <Icon name="check_circle" color={direction} />
-      ) : null}
+      <View style={styles.actions}>
+        {running ? (
+          <>
+            {transfer.retryable ? (
+              <HeaderButton
+                icon="pause"
+                label={t('mobile.pause')}
+                onPress={() => pauseTransfer(transfer.id)}
+              />
+            ) : null}
+            <HeaderButton
+              icon="close"
+              label={t('general.cancel')}
+              onPress={() => cancelTransfer(transfer.id)}
+            />
+          </>
+        ) : paused ? (
+          <>
+            <HeaderButton
+              icon="play_arrow"
+              label={t('mobile.resume')}
+              color={theme.primary}
+              onPress={() => resumeTransfer(transfer.id)}
+            />
+            <HeaderButton
+              icon="close"
+              label={t('general.cancel')}
+              onPress={() => cancelTransfer(transfer.id)}
+            />
+          </>
+        ) : (status === 'error' || status === 'cancelled') && transfer.retryable ? (
+          <HeaderButton
+            icon="refresh"
+            label={t('general.retry')}
+            color={theme.primary}
+            onPress={() => retryTransfer(transfer.id)}
+          />
+        ) : status === 'done' ? (
+          <Icon name="check_circle" color={direction} />
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -345,6 +388,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   route: { flexDirection: 'row', alignItems: 'center', gap: Spacing.one },
+  actions: { flexDirection: 'row', alignItems: 'center' },
   track: { height: 4, borderRadius: 2, marginVertical: Spacing.one, overflow: 'hidden' },
   bar: { height: 4 },
 });

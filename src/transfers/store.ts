@@ -2,7 +2,7 @@ import { useSyncExternalStore } from 'react';
 
 import { activeProfile, credentialsFor, profileName } from '@/session/servers';
 
-export type TransferStatus = 'queued' | 'active' | 'done' | 'error' | 'cancelled';
+export type TransferStatus = 'queued' | 'active' | 'done' | 'error' | 'cancelled' | 'paused';
 
 export type Transfer = {
   id: string;
@@ -40,6 +40,8 @@ type Internal = Transfer & {
   restart?: () => void;
   /** Drops what it keeps for a retry (a partial download) once it leaves the list. */
   discard?: () => void;
+  /** Id of the job run that owns the transfer; a job from an older run bails (see isStopped). */
+  runId?: number;
   lastSampleAt?: number;
   lastSampleLoaded?: number;
 };
@@ -48,6 +50,28 @@ const FINISHED: readonly TransferStatus[] = ['done', 'error', 'cancelled'];
 
 export function isRunning(t: Pick<Transfer, 'status'>) {
   return t.status === 'queued' || t.status === 'active';
+}
+
+export function isPaused(t: Pick<Transfer, 'status'>) {
+  return t.status === 'paused';
+}
+
+let runCounter = 0;
+
+/** A fresh id for one queued run of a transfer's job (see isStopped). */
+export function nextRunId() {
+  return ++runCounter;
+}
+
+/**
+ * Whether the job behind a transfer should stop: the transfer was cancelled or paused, or a
+ * newer run replaced it (pause + resume queues a fresh job while the old one may still be
+ * waking up from its cancel — the old one must exit instead of running beside the new one).
+ */
+export function isStopped(id: string, runId?: number) {
+  const t = getTransfer(id);
+  if (!t || t.status === 'cancelled' || t.status === 'paused') return true;
+  return runId !== undefined && t.runId !== runId;
 }
 
 let transfers: Internal[] = [];
@@ -168,14 +192,14 @@ export function getTransfer(id: string): Internal | undefined {
   return transfers.find((t) => t.id === id);
 }
 
-/** Bytes still to send by uploads queued or running into `source` on the active server. */
+/** Bytes still to send by uploads queued, running or paused into `source` on the active server. */
 export function pendingUploadBytes(source: string): number {
   const serverId = activeProfile()?.id ?? '';
   return transfers
     .filter(
       (t) =>
         t.kind === 'upload' &&
-        isRunning(t) &&
+        (isRunning(t) || isPaused(t)) &&
         t.serverId === serverId &&
         t.target.startsWith(`${source}:`),
     )
@@ -189,9 +213,40 @@ export function transferCredentials(id: string) {
 
 export function cancelTransfer(id: string) {
   const t = getTransfer(id);
-  if (!t || !isRunning(t)) return;
-  t.cancel?.();
+  if (!t || (!isRunning(t) && !isPaused(t))) return;
+  const cancel = t.cancel;
   updateTransfer(id, { status: 'cancelled' });
+  cancel?.();
+}
+
+/**
+ * Stops a transfer for now, keeping what it already has (partial download bytes in the cache,
+ * chunks the server confirmed) so resumeTransfer() continues from where it stopped.
+ */
+export function pauseTransfer(id: string) {
+  const t = getTransfer(id);
+  if (!t || !isRunning(t) || !t.restart) return;
+  const cancel = t.cancel;
+  updateTransfer(id, { status: 'paused', cancel: undefined, rate: undefined });
+  cancel?.();
+}
+
+/** Re-queues a paused transfer; its job picks up from the bytes or chunks it left off at. */
+export function resumeTransfer(id: string) {
+  const t = getTransfer(id);
+  if (!t || !isPaused(t) || !t.restart) return;
+  updateTransfer(id, {
+    batch: joinBatch(),
+    status: 'queued',
+    error: undefined,
+    startedAt: undefined,
+    finishedAt: undefined,
+    rate: undefined,
+    lastSampleAt: undefined,
+    lastSampleLoaded: undefined,
+    cancel: undefined,
+  });
+  t.restart();
 }
 
 /** Queues a failed or cancelled transfer again from the start. */
@@ -219,8 +274,9 @@ export function retryTransfer(id: string) {
 }
 
 export function clearFinished() {
-  for (const t of transfers) if (!isRunning(t)) t.discard?.();
-  transfers = transfers.filter(isRunning);
+  // Paused transfers are still in progress from the user's point of view; they stay.
+  for (const t of transfers) if (!isRunning(t) && !isPaused(t)) t.discard?.();
+  transfers = transfers.filter((t) => isRunning(t) || isPaused(t));
   emit();
 }
 

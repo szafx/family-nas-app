@@ -15,6 +15,8 @@ import {
   addTransfer,
   createQueue,
   getTransfer,
+  isStopped,
+  nextRunId,
   setRestart,
   transferCredentials,
   updateTransfer,
@@ -142,29 +144,34 @@ function ifRangeDate(modified: string): string | null {
 }
 
 /**
- * Streams a URL into the app cache with progress; null when cancelled. Network and gateway
- * failures are retried a few times, like upload chunks; the delays start over whenever an
+ * Streams a URL into the app cache with progress; null when paused or cancelled. Network and
+ * gateway failures are retried a few times, like upload chunks; the delays start over whenever an
  * attempt got further than any before, so a big file on a flaky link keeps going.
  *
  * With `ifRange` (single files), a retry resumes from the bytes already in the cache, also
- * those left by an earlier failed run of this transfer. The server's ServeContent honours
- * Range, and If-Range makes it send the whole file instead if it changed since the listing
- * (the native task then starts over). Zips always start over: a Range request makes the
- * server build a fresh archive to a temp file before sending anything.
+ * those left by an earlier failed, paused or cancelled run of this transfer. The server's
+ * ServeContent honours Range, and If-Range makes it send the whole file instead if it changed
+ * since the listing (the native task then starts over). Zips always start over: a Range
+ * request makes the server build a fresh archive to a temp file before sending anything.
  */
 async function fetchToCache(
   id: string,
   url: string,
   name: string,
   ifRange: string | null,
+  runId?: number,
 ): Promise<File | null> {
   const dest = new File(scratchDir(id), name);
+  const stopped = () => isStopped(id, runId);
   let total = getTransfer(id)?.total ?? 0;
   let best = ifRange ? sizeOf(dest) : 0;
   let failures = 0;
   for (;;) {
+    if (stopped()) return null;
     const creds = transferCredentials(id);
     await checkGateway(creds);
+    // Pausing while the gateway check was in flight: don't flip the row back to active.
+    if (stopped()) return null;
     const offset = ifRange ? sizeOf(dest) : 0;
     // The connection dropped after the last byte arrived; a Range past the end would get 416.
     if (offset > 0 && offset === total) return dest;
@@ -192,7 +199,7 @@ async function fetchToCache(
     try {
       return await (offset > 0 ? task.resumeAsync() : task.downloadAsync());
     } catch (e) {
-      if (getTransfer(id)?.status === 'cancelled') return null;
+      if (stopped()) return null;
       const error = downloadError(e);
       const reached = sizeOf(dest);
       if (reached > best) {
@@ -201,7 +208,6 @@ async function fetchToCache(
       }
       if (!isRetryable(error) || failures >= RETRY_DELAYS.length) throw error;
       await delay(RETRY_DELAYS[failures++]);
-      if (getTransfer(id)?.status === 'cancelled') return null;
     }
   }
 }
@@ -246,11 +252,12 @@ export async function downloadItems(items: FileItem[]): Promise<void> {
   });
   const ifRange = single ? ifRangeDate(single.modified) : null;
 
-  const job = async () => {
-    if (getTransfer(id)?.status === 'cancelled') return;
+  const job = async (runId: number) => {
+    const stopped = () => isStopped(id, runId);
+    if (stopped()) return;
     try {
-      const file = await fetchToCache(id, url, name, ifRange);
-      if (!file || getTransfer(id)?.status === 'cancelled') return;
+      const file = await fetchToCache(id, url, name, ifRange, runId);
+      if (!file || stopped()) return;
       // copy() rejects when the folder already has this name, so save under a free one.
       const saved = freeName(dir, name);
       if (saved !== name) file.rename(saved);
@@ -259,18 +266,31 @@ export async function downloadItems(items: FileItem[]): Promise<void> {
       updateTransfer(id, { status: 'done', loaded: size, total: size });
       toast(i18n.t('mobile.downloaded', { name: saved }));
     } catch (e) {
-      if (getTransfer(id)?.status !== 'cancelled') {
+      if (!stopped()) {
         updateTransfer(id, { status: 'error', error: failureMessage(e) });
       }
     } finally {
-      // Keep a failed file's partial download so Retry resumes it; discard drops it when the
-      // transfer is cleared from the list.
-      if (!ifRange || getTransfer(id)?.status !== 'error') deleteScratch(id);
+      // Keep a failed file's partial download so Retry resumes it, and a paused one's for
+      // Resume; discard drops it when the transfer is cleared from the list. A run that was
+      // already replaced (paused and resumed) leaves the cache to the newer run.
+      const t = getTransfer(id);
+      const keep =
+        ifRange && (t?.runId !== runId || t?.status === 'error' || t?.status === 'paused');
+      if (!keep) deleteScratch(id);
     }
   };
+  const start = () => {
+    const runId = nextRunId();
+    updateTransfer(id, { runId });
+    enqueue(async () => {
+      // A stale job (paused or retried while it waited in the queue) bows out.
+      if (getTransfer(id)?.runId !== runId) return;
+      await job(runId);
+    });
+  };
   updateTransfer(id, { discard: () => deleteScratch(id) });
-  setRestart(id, () => enqueue(job));
-  enqueue(job);
+  setRestart(id, start);
+  start();
   announceTransfers(1);
 }
 

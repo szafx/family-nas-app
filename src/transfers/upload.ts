@@ -16,6 +16,8 @@ import {
   addTransfer,
   createQueue,
   getTransfer,
+  isStopped,
+  nextRunId,
   setRestart,
   transferCredentials,
   updateTransfer,
@@ -254,15 +256,16 @@ async function postBody(
   headers: Record<string, string>,
   onSent: (bytes: number) => void,
   register: (cancel: () => void) => void,
+  runId?: number,
 ) {
   for (let attempt = 0; ; attempt++) {
     try {
       return await postOnce(id, url, file, headers, onSent, register);
     } catch (e) {
       if (!isRetryable(e) || attempt >= RETRY_DELAYS.length) throw e;
-      if (getTransfer(id)?.status === 'cancelled') throw e;
+      if (isStopped(id, runId)) throw e;
       await delay(RETRY_DELAYS[attempt]);
-      if (getTransfer(id)?.status === 'cancelled') throw e;
+      if (isStopped(id, runId)) throw e;
     }
   }
 }
@@ -327,9 +330,16 @@ function sampleOf(handle: FileHandle): string {
 /**
  * Sends a file in `chunkSizeMb` pieces with the backend's chunk headers
  * (X-File-Upload-Session / X-File-Chunk-Offset / X-File-Total-Size), staging each piece in
- * the cache because native upload tasks send whole files.
+ * the cache because native upload tasks send whole files. Returns false when paused or
+ * cancelled mid-file; a later run resumes from the offset the session recorded.
  */
-async function uploadChunked(id: string, picked: PickedFile, target: UploadTarget, path: string) {
+async function uploadChunked(
+  id: string,
+  picked: PickedFile,
+  target: UploadTarget,
+  path: string,
+  runId: number,
+): Promise<boolean> {
   const chunkSize = target.chunkSizeMb * MB;
   const sessionKey = `${getTransfer(id)?.serverId}:${target.source}:${path}`;
   const session = sessionFor(sessionKey);
@@ -358,7 +368,7 @@ async function uploadChunked(id: string, picked: PickedFile, target: UploadTarge
     }
     let restarted = false;
     while (offset < picked.size) {
-      if (getTransfer(id)?.status === 'cancelled') return;
+      if (isStopped(id, runId)) return false;
       const bytes = handle.readBytes(Math.min(chunkSize, picked.size - offset));
       if (bytes.length === 0) break;
       const chunk = new File(stage, `${offset}.part`);
@@ -376,6 +386,7 @@ async function uploadChunked(id: string, picked: PickedFile, target: UploadTarge
           },
           (sent) => updateTransfer(id, { loaded: start + sent }),
           (cancel) => updateTransfer(id, { cancel }),
+          runId,
         );
       } catch (e) {
         // The server rejected the assembled file (its partial file held other bytes, e.g. a
@@ -398,6 +409,7 @@ async function uploadChunked(id: string, picked: PickedFile, target: UploadTarge
       updateTransfer(id, { loaded: offset });
     }
     endSession(sessionKey);
+    return true;
   } finally {
     handle?.close();
     try {
@@ -427,8 +439,9 @@ export function uploadFiles(
     ids.push(id);
     const path = joinPath(dir, picked.name);
 
-    const job = async () => {
-      if (getTransfer(id)?.status === 'cancelled') return;
+    const job = async (runId: number) => {
+      const stopped = () => isStopped(id, runId);
+      if (stopped()) return;
       const uploadPass = await ensureUploadPass();
       if (!uploadPass) {
         // 用户取消输入密码：不当作失败，保持取消状态
@@ -436,12 +449,13 @@ export function uploadFiles(
         onFinished(false, picked);
         return;
       }
-      if (getTransfer(id)?.status === 'cancelled') return;
+      if (stopped()) return;
       updateTransfer(id, { status: 'active' });
       try {
         const chunked = target.chunkSizeMb > 0 && picked.size > target.chunkSizeMb * MB;
         if (chunked) {
-          await uploadChunked(id, picked, target, path);
+          // false: paused or cancelled mid-file; a later run picks up from the session offset.
+          if (!(await uploadChunked(id, picked, target, path, runId))) return;
         } else {
           await postBody(
             id,
@@ -450,22 +464,37 @@ export function uploadFiles(
             {},
             (sent) => updateTransfer(id, { loaded: sent }),
             (cancel) => updateTransfer(id, { cancel }),
+            runId,
           );
         }
-        if (getTransfer(id)?.status === 'cancelled') return;
+        // Paused just as the last bytes went through: the upload really is done, mark it so.
+        if (stopped() && getTransfer(id)?.status !== 'paused') return;
         updateTransfer(id, { status: 'done', loaded: picked.size });
         onFinished(true, picked);
       } catch (e) {
-        if (getTransfer(id)?.status !== 'cancelled') {
+        const status = getTransfer(id)?.status;
+        if (!stopped()) {
           // Keep the cause ("Unable to resolve host …") under the generic message.
           const cause = e instanceof NetworkError && e.message ? `\n${e.message}` : '';
           updateTransfer(id, { status: 'error', error: errorMessage(e) + cause });
+          onFinished(false, picked);
+        } else if (status === 'cancelled') {
+          // A paused upload waits for Resume instead of settling; a cancelled one is done.
+          onFinished(false, picked);
         }
-        onFinished(false, picked);
       }
     };
-    setRestart(id, () => enqueue(job));
-    enqueue(job);
+    const start = () => {
+      const runId = nextRunId();
+      updateTransfer(id, { runId });
+      enqueue(async () => {
+        // A stale job (paused or retried while it waited in the queue) bows out.
+        if (getTransfer(id)?.runId !== runId) return;
+        await job(runId);
+      });
+    };
+    setRestart(id, start);
+    start();
   }
   return ids;
 }
