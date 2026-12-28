@@ -205,10 +205,12 @@ function TransferRow({ transfer }: { transfer: Transfer }) {
       break;
     }
     case 'paused': {
+      // 与运行中行同样两行结构：已暂停 · 百分比 / 已下大小 / 总大小。
       detail =
         total > 0
-          ? `${t('mobile.paused')} · ${Math.floor((loaded / total) * 100)}% · ${formatSize(loaded)} / ${formatSize(total)}`
-          : `${t('mobile.paused')} · ${formatSize(loaded)}`;
+          ? `${t('mobile.paused')} · ${Math.floor((loaded / total) * 100)}%`
+          : t('mobile.paused');
+      speed = total > 0 ? `${formatSize(loaded)} / ${formatSize(total)}` : formatSize(loaded);
       break;
     }
     case 'done': {
