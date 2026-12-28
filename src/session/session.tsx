@@ -17,7 +17,13 @@ import { fetchGlobals, isSupportedVersion, probeServer } from '@/api/server';
 import { readJson, StorageKeys, writeJson } from '@/session/storage';
 import { type ServerInfo, type User } from '@/api/types';
 import { getSelf } from '@/api/users';
-import { BUILTIN_FALLBACK_URL, BUILTIN_LAN_URL, BUILTIN_SERVER, BUILTIN_TOKEN } from '@/config/builtin';
+import {
+  BUILTIN_FALLBACK_URL,
+  BUILTIN_LAN_URL,
+  BUILTIN_SERVER,
+  BUILTIN_TAIL_URL,
+  BUILTIN_TOKEN,
+} from '@/config/builtin';
 import i18n from '@/i18n';
 import { gatewaySignInOpen, openGatewaySignIn, openGatewaySignOut } from '@/lib/gateway';
 import { shouldRenew } from '@/lib/jwt';
@@ -132,16 +138,19 @@ export function SessionProvider({ children }: PropsWithChildren) {
     configureApi({ onUnauthorized: expireSession, onGateway });
   }, [expireSession, onGateway]);
 
-  // 内置服务器按「局域网 IPv4 → IPv6 直连 → Cloudflare 隧道」的顺序择优。
+  // 内置服务器按「局域网 IPv4 → Tailscale → IPv6 直连 → Cloudflare 隧道」的顺序择优。
   // 每次启动都重新探测，所以离开家再回来会自动切回最快的线路。
   useEffect(() => {
     const profile = activeProfile();
     if (!profile || !BUILTIN_TOKEN || !tokenFor(profile.id)) return;
     const base = profile.server.baseUrl;
     const savedLan = readJson<string>(StorageKeys.lanUrl);
-    const lanUrls = Array.from(new Set([savedLan, BUILTIN_LAN_URL].filter((u): u is string => !!u)));
+    const lanUrls = Array.from(
+      new Set([savedLan, BUILTIN_LAN_URL].filter((u): u is string => !!u)),
+    );
+    const tailUrls = [BUILTIN_TAIL_URL];
     const remoteUrls = [BUILTIN_SERVER.baseUrl, BUILTIN_FALLBACK_URL];
-    const known = [...lanUrls, ...remoteUrls];
+    const known = [...lanUrls, ...tailUrls, ...remoteUrls];
     if (!known.includes(base)) return;
     let cancelled = false;
     const probeWithTimeout = (url: string, ms: number) =>
@@ -152,8 +161,10 @@ export function SessionProvider({ children }: PropsWithChildren) {
     void (async () => {
       for (const url of known) {
         const isLan = lanUrls.includes(url);
+        // 局域网和 Tailscale 都是内网直达，探测没响应就不必瞎等。
+        const isNear = isLan || tailUrls.includes(url);
         try {
-          const info = await probeWithTimeout(url, isLan ? 2000 : 8000);
+          const info = await probeWithTimeout(url, isNear ? 2000 : 8000);
           if (cancelled) return;
           if (isLan) writeJson(StorageKeys.lanUrl, url);
           if (base !== url) updateProfile(profile.id, { server: { ...info, name: '家庭网盘' } });
@@ -184,7 +195,6 @@ export function SessionProvider({ children }: PropsWithChildren) {
       cancelled = true;
     };
     // Only on first mount.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const connect = useCallback(
