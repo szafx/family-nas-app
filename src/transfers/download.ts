@@ -32,6 +32,20 @@ const GATEWAY_ERRORS = [502, 503, 504];
 
 /** The SAF folder the user granted once; asks again if it is gone or `forcePick` is set. */
 export async function ensureDownloadDir(forcePick = false): Promise<Directory | null> {
+  if (Platform.OS === 'ios') {
+    // iOS 的目录选择器（UIDocumentPicker 选文件夹）要求 LSSupportsOpeningDocumentsInPlace，
+    // 而那个开关会把「用家庭网盘打开」变成原位打开（上传后删文件会误删原件）。改用 App 自己
+    // 的 Documents/下载：配合 Info.plist 的 UIFileSharingEnabled，在「文件」App 的
+    // 「我的 iPhone › 家庭网盘 › 下载」里可见。
+    try {
+      const dir = new Directory(Paths.document, '下载');
+      if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
+      if (getPrefs().downloadDirUri !== dir.uri) setPrefs({ downloadDirUri: dir.uri });
+      return dir;
+    } catch {
+      return null;
+    }
+  }
   const saved = getPrefs().downloadDirUri;
   if (saved && !forcePick) {
     try {
@@ -52,6 +66,12 @@ export async function ensureDownloadDir(forcePick = false): Promise<Directory | 
 
 export function downloadDirLabel(uri: string | null): string | null {
   if (!uri) return null;
+  if (uri.startsWith('file:')) {
+    // iOS：…/Documents/下载/ → 「文件」App › 家庭网盘 › 下载
+    const decoded = decodeURIComponent(uri);
+    const rel = (decoded.split('/Documents/')[1] ?? decoded).replace(/\/+$/, '');
+    return `「文件」App › 家庭网盘 › ${rel}`;
+  }
   // content://…/tree/primary%3ADownload%2FFileBrowser → Download/FileBrowser
   const tree = decodeURIComponent(uri.split('/tree/')[1] ?? uri);
   return tree.replace(/^[^:]*:/, '') || tree;
