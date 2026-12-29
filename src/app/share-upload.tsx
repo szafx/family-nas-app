@@ -101,8 +101,14 @@ export default function ShareUploadScreen() {
         // 传完删掉系统放进 Documents/Inbox 的副本和缓存副本。开了
         // LSSupportsOpeningDocumentsInPlace 后来源可能是原位 URL（指向用户自己的原文件：
         // 文件 App、iCloud 等），那不是系统副本，删了等于删用户的数据——只有 Inbox 里的才删。
-        const inboxDir = decodeURIComponent(Paths.document.uri).replace(/\/?$/, '/') + 'Inbox/';
-        if (decodeURIComponent(uri).startsWith(inboxDir)) {
+        // 注意 iOS 的 /var 与 /private/var 是同一目录（symlink），Paths.document.uri 不带
+        // /private 而系统传的 file URL 常带 → 比较前先归一化，否则永远匹配不上。
+        const normPath = (p: string) =>
+          decodeURIComponent(p)
+            .replace(/^file:\/\//i, '')
+            .replace(/^\/private(?=\/)/, '');
+        const inboxDir = normPath(Paths.document.uri).replace(/\/?$/, '/') + 'Inbox/';
+        if (normPath(uri).startsWith(inboxDir)) {
           try {
             new File(uri).delete();
           } catch {
